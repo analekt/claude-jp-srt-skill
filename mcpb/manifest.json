@@ -1,0 +1,62 @@
+{
+  "$schema": "https://raw.githubusercontent.com/modelcontextprotocol/mcpb/main/schemas/mcpb-manifest-v0.3.schema.json",
+  "manifest_version": "0.3",
+  "name": "jp-srt",
+  "display_name": "jp-srt（日本語SRT字幕）",
+  "version": "0.1.0",
+  "description": "音声・横動画から、Mac の上だけで日本語の SRT 字幕を作る（Cohere Transcribe 2）",
+  "long_description": "Premiere Pro から書き出した音声（mp3・m4a・wav）や横動画（mp4）を、Mac の上で文字起こしし、文節で区切った日本語の SRT 字幕を書き出します。音声はインターネットに送りません。文字起こしには Cohere Transcribe 2（Apache-2.0）の Core ML 版と FluidAudio を使います（Anthropic と Cohere の公式のものではありません）。\n\n初回だけ、文字起こしのモデル（約4.3GB）を Hugging Face からダウンロードします。インターネットを使うのはこのときだけで、音声は送りません。空き容量が約5GB要ります。\n\n使う前に、ターミナルで `brew install ffmpeg` を実行して ffmpeg を入れてください。Apple Siliconの Mac（macOS 14 以降）で動きます。\n\nデスクトップ・書類・ダウンロード・外付けのドライブのファイルを初めて使うとき、macOS がアクセスを確かめます。「許可」を押してください。",
+  "author": { "name": "analekt", "url": "https://github.com/analekt" },
+  "repository": { "type": "git", "url": "https://github.com/analekt/claude-jp-srt-skill.git" },
+  "homepage": "https://github.com/analekt/claude-jp-srt-skill",
+  "documentation": "https://github.com/analekt/claude-jp-srt-skill#readme",
+  "support": "https://github.com/analekt/claude-jp-srt-skill/issues",
+  "license": "MIT",
+  "keywords": ["字幕", "SRT", "文字起こし", "Premiere Pro", "日本語"],
+  "server": {
+    "type": "node",
+    "entry_point": "dist/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/dist/index.js", "${user_config.allowed_dirs}"],
+      "env": {
+        "COHERE_SRT_ALLOW_ALL": "${user_config.allow_all}",
+        "COHERE_SRT_LAUNCHER": "mcpb",
+        "COHERE_SRT_CLI": "${__dirname}/bin/fluidaudiocli",
+        "COHERE_SRT_MODEL_DIR": "${user_config.model_dir}"
+      }
+    }
+  },
+  "user_config": {
+    "allow_all": {
+      "type": "boolean",
+      "title": "どこのファイルでも扱う",
+      "description": "オンなら、Mac のどこにある音声・動画でも読み、その隣に字幕を書き出します。オフにすると、下で選んだフォルダーの中だけに限ります。",
+      "default": true,
+      "required": false
+    },
+    "allowed_dirs": {
+      "type": "directory",
+      "title": "扱うフォルダー",
+      "description": "「どこのファイルでも扱う」をオフにしたときに、読み書きを許すフォルダー（いくつでも選べます）。",
+      "multiple": true,
+      "required": false
+    },
+    "model_dir": {
+      "type": "directory",
+      "title": "モデルのフォルダー（空欄なら自動でダウンロード）",
+      "description": "Cohere Transcribe 2.0 の Core ML 版の f16 フォルダーがすでにあれば選びます。空欄なら、初回に約4.3GBを ~/Library/Application Support/cohere-srt にダウンロードします。",
+      "required": false
+    }
+  },
+  "tools": [
+    { "name": "transcribe_start", "description": "音声・横動画の文字起こしを受け付け、裏で始める" },
+    { "name": "transcribe_status", "description": "文字起こしの進み具合を返す（最大48秒待つ）" },
+    { "name": "get_text", "description": "文字起こしの本文を、文の番号つきで読む" },
+    { "name": "build_srt", "description": "直した本文から SRT 字幕と修正一覧を書き出す" }
+  ],
+  "compatibility": {
+    "platforms": ["darwin"],
+    "runtimes": { "node": ">=22.0.0" }
+  }
+}

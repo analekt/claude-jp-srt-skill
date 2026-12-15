@@ -1,0 +1,22 @@
+import { McpServer } from '@modelcontextprotocol/server';
+import type { TranscribeService } from './service.js';
+import type { SubtitleService } from './subtitleService.js';
+import { registerTools } from './tools.js';
+
+export const SERVER_NAME = 'cohere-srt';
+export const SERVER_VERSION = '0.1.0';
+
+export function createServer(service: TranscribeService, subtitles: SubtitleService): McpServer {
+  const server = new McpServer(
+    { name: SERVER_NAME, version: SERVER_VERSION },
+    {
+      capabilities: { tools: {} },
+      instructions:
+        'Mac の上で Cohere Transcribe 2 を動かし、日本語の横動画用SRT字幕を作るためのサーバー。'
+        + '手順: transcribe_start で文字起こしを始め、transcribe_status で終わるまで待つ（待つあいだに行数と1行の字数をユーザーに聞く）。'
+        + '終わったら get_text で全文を読み、誤変換と脱字だけの修正を作って build_srt に渡す。',
+    },
+  );
+  registerTools(server, service, subtitles);
+  return server;
+}

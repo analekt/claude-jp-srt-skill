@@ -1,0 +1,46 @@
+# 依存とビルドの出力（npm install・npm run build・vitest --coverage で作り直せる）
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# 拡張（.mcpb）とチャット向けスキル（.zip）を作るときの作業フォルダと出来上がり
+# （scripts/pack-mcpb.sh・make-chat-skill.mjs・make-premiere-check.mjs が作る）
+build/
+*.mcpb
+
+# 55分の講演の文字起こしから作った基準（公開しない）。手元で scripts/golden/make_sample_golden.sh で作る
+test/fixtures/golden/sample/
+
+# 設計書（手元だけで管理する）
+srt 字幕スキルとローカルMCPサーバーの設計書.md
+
+# 手元で試す収録と、その字幕（他人の録音なので公開しない）
+sample/
+
+# 音声・動画と、字幕の出力は、どこに置いても入れない（試験用の小さな素材だけは入れる）
+*.mp3
+*.mp4
+*.m4a
+*.wav
+*.aiff
+*.mov
+*.srt
+*_修正一覧.md
+!test/fixtures/media/*
+
+# 書き途中のファイル（ダウンロードの .part、書き出しの一時ファイル）
+*.part
+*.tmp
+
+# 秘密の値・手元だけの設定
+.env
+.env.*
+.claude/settings.local.json
+
+# OS・エディタ・ログ
+.DS_Store
+.vscode/
+.idea/
+*.log
+npm-debug.log*

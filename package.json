@@ -1,0 +1,45 @@
+{
+  "name": "claude-jp-srt-skill",
+  "version": "0.1.0",
+  "description": "Claude用：Macの上で日本語SRT字幕を作るスキルとローカルMCPサーバー（文字起こしはCohere Transcribe 2のCore ML版）",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "cohere-srt": "dist/index.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "fixtures": "scripts/make-fixtures.sh test/fixtures/media",
+    "e2e": "npm run build && node scripts/e2e-stdio.mjs",
+    "e2e:shutdown": "npm run build && node scripts/e2e-shutdown.mjs",
+    "e2e:restart": "npm run build && node scripts/e2e-restart.mjs"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/analekt/claude-jp-srt-skill.git"
+  },
+  "homepage": "https://github.com/analekt/claude-jp-srt-skill#readme",
+  "bugs": {
+    "url": "https://github.com/analekt/claude-jp-srt-skill/issues"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.5.0",
+    "budoux": "0.10.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
