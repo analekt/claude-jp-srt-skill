@@ -14,7 +14,7 @@ Premiere Proなどから書き出した音声・動画から、Macの上で日�
 
 - Apple Silicon（M1以降）のMacで、macOS 14（Sonoma）以降。Intelのプロセッサや、それより前のmacOSでは動きません（文字起こしを頼むと、モデルをダウンロードする前に断ります）
 - MacのClaude Desktopアプリ。ブラウザーのclaude.aiや、スマートフォンのアプリからは使えません
-- ffmpeg（Homebrewで入れます）
+- ffmpeg（Homebrewで入れます。[Homebrewのffmpeg](https://formulae.brew.sh/formula/ffmpeg)・[ffmpegの公式のダウンロードページ](https://ffmpeg.org/download.html)）
 - 空き容量が約5GB（初回に、文字起こしのモデル（約4.3GB）をダウンロードします）
 - Team・Enterpriseのプランでは、拡張・スキル・コード実行を管理者が許可していること
 
@@ -26,6 +26,8 @@ Premiere Proなどから書き出した音声・動画から、Macの上で日�
    ```sh
    brew install ffmpeg
    ```
+
+   ffmpegは、[公式のダウンロードページ](https://ffmpeg.org/download.html)からも入手できますが、jp-srtでは、Homebrewで入れる方法を勧めます（[Homebrewのffmpegのページ](https://formulae.brew.sh/formula/ffmpeg)）。ダウンロードしたものを使うときは、`ffmpeg`と`ffprobe`の両方を`/usr/local/bin`に置きます。署名のないプログラムは、macOSに止められることがあります。
 
 3. Claude Desktopの設定の「拡張機能」に、`jp-srt-<版>.mcpb`をドラッグして入れます。設定の画面は、そのままでかまいません（「どこのファイルでも扱う」がオンになっています）。
 4. 設定の「機能」で、コード実行とファイル作成をオンにします。
