@@ -13,10 +13,11 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { managedModelDir } from '../dist/config.js';
 
-// 開発機のモデル（~/asr-bench）を使う。E2E_DOWNLOAD=1 なら指定せず、初回のダウンロードから試す
+// 開発機のモデル（このサーバーが初回に落とした ~/Library/Application Support/cohere-srt のもの）を使う。E2E_DOWNLOAD=1 なら指定せず、初回のダウンロードから試す
 const DEV_MODEL = process.env.E2E_DOWNLOAD === '1' ? {} : {
-  COHERE_SRT_MODEL_DIR: process.env.COHERE_SRT_MODEL_DIR ?? join(homedir(), 'asr-bench', 'models', 'cohere-transcribe-2.0-coreml', 'f16'),
+  COHERE_SRT_MODEL_DIR: process.env.COHERE_SRT_MODEL_DIR ?? managedModelDir(join(homedir(), 'Library', 'Application Support', 'cohere-srt')),
 };
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');

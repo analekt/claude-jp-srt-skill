@@ -211,7 +211,7 @@ node scripts/e2e-download.mjs                 # 初回のダウンロード：�
 scripts/make-speech.sh 長い音声.wav 8         # 試験用の音声を macOS の say で作る
 ```
 
-通しの試験は、手元のモデルを使います。既定は作者の開発機の置き場所（`~/asr-bench/models/cohere-transcribe-2.0-coreml/f16`）なので、ほかの環境では`COHERE_SRT_MODEL_DIR`で指定します。音声を渡さないときの既定（`~/asr-bench/smoke/ja.wav`）も作者の開発機のものです。`E2E_DOWNLOAD=1`なら指定せず、ダウンロードから試します。`E2E_BUNDLE`に展開した拡張のフォルダーを渡すと、拡張と同じ起動のしかたで試します。
+通しの試験は、手元のモデルを使います。既定は、サーバーが初回に落とした置き場所（`~/Library/Application Support/cohere-srt/models/cohere-transcribe-2.0-coreml/<リビジョン>/f16`）なので、先に一度サーバーでモデルを落とすか、`COHERE_SRT_MODEL_DIR`で指定します。音声を渡さないときの既定（`~/asr-bench/smoke/ja.wav`）も作者の開発機のものです。`E2E_DOWNLOAD=1`なら指定せず、ダウンロードから試します。`E2E_BUNDLE`に展開した拡張のフォルダーを渡すと、拡張と同じ起動のしかたで試します。
 
 手元のモデルが固定したリビジョンと同じかは、`node scripts/verify-model-manifest.mjs <f16のフォルダー>`で確かめます。`--seed`を付けると、すべて一致したときだけ、自動ダウンロードの置き場所へAPFSのクローンで写します（ディスクはほとんど使いません）。
 

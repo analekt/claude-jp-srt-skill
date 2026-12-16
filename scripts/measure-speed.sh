@@ -8,7 +8,8 @@ OUT="${1:?出力フォルダを指定してください}"
 REPEAT="${2:-4}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CLI="${COHERE_SRT_CLI:-$HOME/asr-bench/FluidAudio/.build/release/fluidaudiocli}"
-MODEL="${COHERE_SRT_MODEL_DIR:-$HOME/asr-bench/models/cohere-transcribe-2.0-coreml/f16}"
+# 既定は、サーバーが初回に落としたモデル（リビジョンは src/modelManifest.ts の MODEL_REVISION）
+MODEL="${COHERE_SRT_MODEL_DIR:-$HOME/Library/Application Support/cohere-srt/models/cohere-transcribe-2.0-coreml/3f6bb6d6f043ce1b3f642a1e879f3aea01ece01c/f16}"
 mkdir -p "$OUT"
 
 "$HERE/make-speech.sh" "$OUT/long.wav" "$REPEAT"

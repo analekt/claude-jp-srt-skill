@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 初回のモデルのダウンロードを、本物のサーバー（dist）と手元の配り元で通す。
-//   node scripts/e2e-download.mjs [f16 のフォルダ]   （既定は ~/asr-bench/models/cohere-transcribe-2.0-coreml/f16）
+//   node scripts/e2e-download.mjs [f16 のフォルダ]   （既定は、このサーバーが初回に落とした ~/Library/Application Support/cohere-srt のもの）
 // 1. 配り元は Hugging Face のまね（元のポートから別のポートへ 302、Range に 206）。速さを抑えて、途中で止められるようにする
 // 2. サーバーA で受け付け → ダウンロードの途中で SIGKILL（強制終了）
 // 3. サーバーB を起動し、同じファイルを受け付け直す → 続きから取り、文字起こしまで終わる
@@ -15,9 +15,10 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { MODEL_REPO, MODEL_REVISION } from '../dist/modelManifest.js';
+import { managedModelDir } from '../dist/config.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const MODEL = process.argv[2] ?? join(homedir(), 'asr-bench', 'models', 'cohere-transcribe-2.0-coreml', 'f16');
+const MODEL = process.argv[2] ?? managedModelDir(join(homedir(), 'Library', 'Application Support', 'cohere-srt'));
 const SOURCE = join(homedir(), 'asr-bench', 'smoke', 'ja.wav');
 const BYTES_PER_SEC = 400 * 1024 * 1024;
 const CALL_BUDGET_MS = 50_000;
