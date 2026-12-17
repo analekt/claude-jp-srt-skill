@@ -4,7 +4,7 @@ Premiere Proなどから書き出した音声・動画から、Apple Silicon搭�
 
 - **文字起こしはMacの中で完結します。映像データも音声データも外部に送信されません。**文字起こししたものはClaudeに送信されます。
 - 字幕は文節で改行し、1行の字数・行数・表示時間がなるべく揃うよう設計しています。
-- Claudeはユーザーに対して字幕の行数と文字数を聞き、文字起こしの誤変換と脱字を直した上でSRTファイルを出力し、結果を報告します。
+- Claudeはユーザーに対して字幕の行数と文字数を聞き、文字起こしの誤変換と脱字を直し、抜けた句点を補った上でSRTファイルを出力し、結果を報告します。
 
 > AnthropicとCohereの公式のものではありません。個人が作ったものです。文字起こしには、Cohere Transcribe 2（Apache-2.0）のCore ML版を[FluidAudio](https://github.com/FluidInference/FluidAudio)で動かしています。「Claude」はAnthropic、「Cohere」はCohereの商標です。
 

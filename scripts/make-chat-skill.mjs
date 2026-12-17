@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const NAME = 'jp-srt';
 const DESCRIPTION = 'Premiere Proから書き出した音声（mp3・m4a・wav）や横動画（mp4）から、日本語のSRT字幕を作る。'
-  + '文字起こしと字幕の組み立てはMac上の拡張jp-srt（Claude Desktop）が行い、Claudeは行数と字数の確認、誤変換と脱字の修正、結果の報告を受け持つ。'
+  + '文字起こしと字幕の組み立てはMac上の拡張jp-srt（Claude Desktop）が行い、Claudeは行数と字数の確認、誤変換と脱字の修正、抜けた句点の補い、結果の報告を受け持つ。'
   + '「字幕を作って」「SRTにして」「文字起こしして字幕に」などの依頼で使う。';
 
 /** claude.ai のプラグイン一覧に出す名前。name（jp-srt）は識別子なので変えない */
