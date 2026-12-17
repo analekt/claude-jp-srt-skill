@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // claude.ai（Claude Desktop のチャット）にアップロードするスキル jp-srt を、skills/srt/SKILL.md から作る。
-//   node scripts/make-chat-skill.mjs   → build/skill/jp-srt/SKILL.md と build/jp-srt-skill.zip
+//   node scripts/make-chat-skill.mjs   → build/skill/jp-srt/（.claude-plugin/plugin.json と skills/jp-srt/SKILL.md）と build/jp-srt-skill.zip
 // 手順の本文は Claude Code 版と共有し、<!-- setup --> と <!-- allow --> の部分だけを skills/chat/ の文に差し替える。
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -12,6 +12,24 @@ const NAME = 'jp-srt';
 const DESCRIPTION = 'Premiere Proから書き出した音声（mp3・m4a・wav）や横動画（mp4）から、日本語のSRT字幕を作る。'
   + '文字起こしと字幕の組み立てはMac上の拡張jp-srt（Claude Desktop）が行い、Claudeは行数と字数の確認、誤変換と脱字の修正、結果の報告を受け持つ。'
   + '「字幕を作って」「SRTにして」「文字起こしして字幕に」などの依頼で使う。';
+
+/** claude.ai のプラグイン一覧に出す名前。name（jp-srt）は識別子なので変えない */
+const DISPLAY_NAME = 'Japanese Subtitle Skill';
+
+/** プラグインのマニフェスト（.claude-plugin/plugin.json）。version は package.json の版 */
+export function makePluginManifest(version) {
+  if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) throw new Error(`version が x.y.z の形ではありません: ${version}`);
+  return Object.freeze({
+    name: NAME,
+    displayName: DISPLAY_NAME,
+    version,
+    description: 'Premiere Proから書き出した音声や横動画から、日本語のSRT字幕を作るスキル。文字起こしはMacの拡張jp-srt（Claude Desktop）が行う。',
+    author: Object.freeze({ name: 'analekt', url: 'https://github.com/analekt' }),
+    homepage: 'https://github.com/analekt/claude-jp-srt-skill',
+    repository: 'https://github.com/analekt/claude-jp-srt-skill',
+    license: 'MIT',
+  });
+}
 
 /** 本文を作る（試験から呼ぶので export する） */
 export function makeChatSkill(source, parts) {
@@ -38,8 +56,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const zip = join(ROOT, 'build', `${NAME}-skill.zip`);
   await rm(outDir, { recursive: true, force: true });
   await rm(zip, { force: true });
-  await mkdir(join(outDir, NAME), { recursive: true });
-  await writeFile(join(outDir, NAME, 'SKILL.md'), makeChatSkill(source, parts));
+  const { version } = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
+  // プラグインの形：jp-srt/.claude-plugin/plugin.json と jp-srt/skills/jp-srt/SKILL.md
+  const pluginDir = join(outDir, NAME);
+  await mkdir(join(pluginDir, '.claude-plugin'), { recursive: true });
+  await mkdir(join(pluginDir, 'skills', NAME), { recursive: true });
+  await writeFile(join(pluginDir, '.claude-plugin', 'plugin.json'), `${JSON.stringify(makePluginManifest(version), null, 2)}\n`);
+  await writeFile(join(pluginDir, 'skills', NAME, 'SKILL.md'), makeChatSkill(source, parts));
   execFileSync('zip', ['-q', '-r', '-X', zip, NAME], { cwd: outDir });
   console.log(`できました: ${zip}`);
 }
