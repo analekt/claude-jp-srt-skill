@@ -22,6 +22,10 @@ export interface Progress {
   readonly remainingSec: number | null;
 }
 
+/**
+ * 変換に5%、文字起こしに残りの94%を当てる。話者ごとに分けるジョブは文字起こしが左と右の2回なので、
+ * 1回に47%ずつ（左5〜52%、右52〜99%）。1回の時間は、どちらも音声全体の長さから見積もる
+ */
 export function estimateProgress(rec: JobRecord, nowMs: number, speed = SPEED): Progress {
   if (rec.state === 'queued') return { percent: 0, remainingSec: null };
   if (rec.state === 'done') return { percent: 100, remainingSec: 0 };
@@ -30,17 +34,21 @@ export function estimateProgress(rec: JobRecord, nowMs: number, speed = SPEED): 
   const elapsed = Math.max(0, (nowMs - Date.parse(rec.phaseStartedAt ?? rec.startedAt ?? rec.createdAt)) / 1000);
   const convertTotal = Math.max(1, rec.media.durationSec / speed.convertRealtimeFactor);
   const transcribeTotal = speed.loadSec + rec.media.durationSec / speed.realtimeFactor;
+  const passes = rec.split === 'left_right' ? 2 : 1;
 
   if (rec.phase === 'convert') {
     const done = Math.min(1, elapsed / convertTotal);
     return {
       percent: Math.round(CONVERT_SHARE * done),
-      remainingSec: Math.round(Math.max(0, convertTotal - elapsed) + transcribeTotal),
+      remainingSec: Math.round(Math.max(0, convertTotal - elapsed) + transcribeTotal * passes),
     };
   }
+  // 何回目の文字起こしか（0から）。右は左のあと
+  const pass = rec.phase === 'transcribe_right' ? 1 : 0;
+  const share = (100 - CONVERT_SHARE - 1) / passes;
   const done = Math.min(1, elapsed / transcribeTotal);
   return {
-    percent: Math.min(MAX_RUNNING_PERCENT, Math.round(CONVERT_SHARE + (100 - CONVERT_SHARE - 1) * done)),
-    remainingSec: Math.round(Math.max(0, transcribeTotal - elapsed)),
+    percent: Math.min(MAX_RUNNING_PERCENT, Math.round(CONVERT_SHARE + share * (pass + done))),
+    remainingSec: Math.round(Math.max(0, transcribeTotal - elapsed) + transcribeTotal * (passes - pass - 1)),
   };
 }

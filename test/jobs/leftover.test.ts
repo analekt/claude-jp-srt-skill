@@ -13,7 +13,7 @@ import { deadPid, FAKE_CLI, FIXTURES, makeModelDir, makeTmpDir, removeDir } from
 const FFMPEG = process.env.COHERE_SRT_FFMPEG ?? '/opt/homebrew/bin/ffmpeg';
 const FFPROBE = process.env.COHERE_SRT_FFPROBE ?? '/opt/homebrew/bin/ffprobe';
 const JOB = '00000000000000aa';
-const media = { kind: 'audio' as const, durationSec: 6.9, width: null, height: null, fps: null, frameRate: null, rotation: 0 };
+const media = { kind: 'audio' as const, durationSec: 6.9, width: null, height: null, fps: null, frameRate: null, rotation: 0, channels: 1 };
 
 let root: string;
 let store: JobStore;

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { hashFile, isJobId, makeJobId, TRANSCRIBE_SETTINGS } from '../src/jobId.js';
+import { hashFile, isJobId, makeJobId, settingsFor, TRANSCRIBE_SETTINGS } from '../src/jobId.js';
 import { makeTmpDir, removeDir } from './helpers.js';
 
 let dir: string;
@@ -42,6 +42,26 @@ describe('makeJobId', () => {
   it('changes when the transcription settings change, so old results are not reused', () => {
     const h = 'f'.repeat(64);
     expect(makeJobId(h)).not.toBe(makeJobId(h, { ...TRANSCRIBE_SETTINGS, mode: 'clean' }));
+  });
+});
+
+describe('settingsFor', () => {
+  // v0.1.0 で作った受付番号（2026-12-19 に main で計算した値）。変わると、残っている結果を使い回せなくなる
+  const MONO_ID_OF_F64 = 'c044a31a657beb68';
+
+  it('keeps the job id of a single (not split) transcription exactly as before', () => {
+    const h = 'f'.repeat(64);
+    expect(makeJobId(h)).toBe(MONO_ID_OF_F64);
+    expect(makeJobId(h, settingsFor('none'))).toBe(MONO_ID_OF_F64);
+    expect(settingsFor('none')).toBe(TRANSCRIBE_SETTINGS);
+  });
+
+  it('gives a transcription split by speaker its own id, so it never reuses a single one', () => {
+    const h = 'f'.repeat(64);
+    const split = makeJobId(h, settingsFor('left_right'));
+    expect(split).not.toBe(MONO_ID_OF_F64);
+    expect(isJobId(split)).toBe(true);
+    expect(settingsFor('left_right')).toMatchObject({ ...TRANSCRIBE_SETTINGS, split: 'left_right' });
   });
 });
 

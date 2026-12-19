@@ -9,7 +9,7 @@ import type { ModelOutcome } from '../src/modelDownload.js';
 import { JobStore } from '../src/jobs/store.js';
 import { enterPhase, newJob } from '../src/jobs/transitions.js';
 import { TranscribeService } from '../src/service.js';
-import { deadPid, FAKE_CLI, FIXTURES, makeModelDir, makeTmpDir, removeDir, withEnv } from './helpers.js';
+import { accepted, deadPid, FAKE_CLI, FIXTURES, makeModelDir, makeTmpDir, removeDir, withEnv } from './helpers.js';
 
 const FFMPEG = process.env.COHERE_SRT_FFMPEG ?? '/opt/homebrew/bin/ffmpeg';
 const FFPROBE = process.env.COHERE_SRT_FFPROBE ?? '/opt/homebrew/bin/ffprobe';
@@ -52,11 +52,11 @@ async function copyDir(dest: string): Promise<void> {
 }
 
 const codeOf = (p: Promise<unknown>) => p.then(() => 'ok', (e: { code?: string }) => e.code);
-const MEDIA = { kind: 'audio' as const, durationSec: 6.9, width: null, height: null, fps: null, frameRate: null, rotation: 0 };
+const MEDIA = { kind: 'audio' as const, durationSec: 6.9, width: null, height: null, fps: null, frameRate: null, rotation: 0, channels: 1 };
 
 describe('TranscribeService.start', () => {
   it('accepts an audio file and returns the job id and media info', async () => {
-    const res = await service.start(join(allowed, 'audio.wav'));
+    const res = await accepted(service.start(join(allowed, 'audio.wav')));
     const want = makeJobId(await hashFile(join(allowed, 'audio.wav')));
     expect(res).toMatchObject({ job_id: want, reused: false, media: { kind: 'audio', width: null } });
     expect(res.media.duration_sec).toBeGreaterThan(6);
@@ -64,7 +64,7 @@ describe('TranscribeService.start', () => {
   });
 
   it('accepts a landscape video and reports its size and frame rate', async () => {
-    const res = await service.start(join(allowed, 'landscape.mp4'));
+    const res = await accepted(service.start(join(allowed, 'landscape.mp4')));
     expect(res.media).toMatchObject({ kind: 'video', width: 1920, height: 1080, fps: 29.97, frame_rate: '30000/1001' });
   });
 
@@ -119,7 +119,7 @@ describe('TranscribeService.start', () => {
     expect(await codeOf(service.start(join(allowed, 'audio.wav')))).toBe('ffmpeg_not_found');
     await symlink(FFMPEG, join(bin, 'ffmpeg'));
     await symlink(FFPROBE, join(bin, 'ffprobe'));
-    const res = await service.start(join(allowed, 'audio.wav'));
+    const res = await accepted(service.start(join(allowed, 'audio.wav')));
     expect(await service.status(res.job_id, 10)).toMatchObject({ state: 'done' });
   });
 
@@ -135,43 +135,43 @@ describe('TranscribeService.start', () => {
   });
 
   it('reuses the finished result for the same content, even under another name', async () => {
-    const first = await service.start(join(allowed, 'audio.wav'));
+    const first = await accepted(service.start(join(allowed, 'audio.wav')));
     await service.status(first.job_id, 10);
     await copyFile(join(allowed, 'audio.wav'), join(allowed, 'copy.wav'));
-    const second = await service.start(join(allowed, 'copy.wav'));
+    const second = await accepted(service.start(join(allowed, 'copy.wav')));
     expect(second).toMatchObject({ job_id: first.job_id, state: 'done', reused: true });
     expect((await store.read(first.job_id))?.sourcePath).toMatch(/copy\.wav$/);
   });
 
   it('runs a failed job again as a new attempt', async () => {
     await withEnv({ FAKE_CLI_EXIT: '2' }, async () => {
-      const first = await service.start(join(allowed, 'audio.wav'));
+      const first = await accepted(service.start(join(allowed, 'audio.wav')));
       expect((await service.status(first.job_id, 10)).state).toBe('failed');
     });
-    const again = await service.start(join(allowed, 'audio.wav'));
+    const again = await accepted(service.start(join(allowed, 'audio.wav')));
     expect(again.reused).toBe(false);
     const st = await service.status(again.job_id, 10);
     expect(st).toMatchObject({ state: 'done', attempt: 2 });
   });
 
   it('transcribes again when the finished result file has gone', async () => {
-    const first = await service.start(join(allowed, 'audio.wav'));
+    const first = await accepted(service.start(join(allowed, 'audio.wav')));
     await service.status(first.job_id, 10);
     await rm(store.paths(first.job_id).raw);
-    const again = await service.start(join(allowed, 'audio.wav'));
+    const again = await accepted(service.start(join(allowed, 'audio.wav')));
     expect(again.reused).toBe(false);
     expect((await service.status(again.job_id, 10)).state).toBe('done');
   });
 
   it('remembers the size and time of the file it accepted', async () => {
     const path = join(allowed, 'audio.wav');
-    const { job_id } = await service.start(path);
+    const { job_id } = await accepted(service.start(path));
     const info = await stat(path);
     expect(await store.read(job_id)).toMatchObject({ sourcePath: path, sourceSize: info.size, sourceMtimeMs: info.mtimeMs });
   });
 
   it('stops before doing anything when the request is cancelled', async () => {
-    await expect(service.start(join(allowed, 'audio.wav'), AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(service.start(join(allowed, 'audio.wav'), undefined, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
     expect(await store.list()).toEqual([]);
   });
 
@@ -180,7 +180,7 @@ describe('TranscribeService.start', () => {
     const jobId = makeJobId(await hashFile(path));
     await store.write(enterPhase(newJob({ jobId, sourcePath: path, media: MEDIA, ownerPid: process.ppid, now: new Date() }), 'transcribe', new Date()));
     const s = new TranscribeService({ config, store, runner, pid: process.pid, isAlive: async () => false });
-    const res = await s.start(path);
+    const res = await accepted(s.start(path));
     expect(res).toMatchObject({ job_id: jobId, reused: true });
     expect((await store.read(jobId))?.ownerPid).toBe(process.pid);
     expect((await s.status(jobId, 10)).state).toBe('done');
@@ -189,9 +189,9 @@ describe('TranscribeService.start', () => {
   it('does not take over a job that another live server is running', async () => {
     const path = join(allowed, 'audio.wav');
     const jobId = makeJobId(await hashFile(path));
-    const media = { kind: 'audio' as const, durationSec: 6.9, width: null, height: null, fps: null, frameRate: null, rotation: 0 };
+    const media = { kind: 'audio' as const, durationSec: 6.9, width: null, height: null, fps: null, frameRate: null, rotation: 0, channels: 1 };
     await store.write(enterPhase(newJob({ jobId, sourcePath: path, media, ownerPid: process.ppid, now: new Date() }), 'transcribe', new Date()));
-    const res = await service.start(path);
+    const res = await accepted(service.start(path));
     expect(res).toMatchObject({ job_id: jobId, state: 'running', reused: true });
     expect((await store.read(jobId))?.ownerPid).toBe(process.ppid);
   });
@@ -199,7 +199,7 @@ describe('TranscribeService.start', () => {
 
 describe('TranscribeService.status', () => {
   it('waits until the job is done', async () => {
-    const { job_id } = await service.start(join(allowed, 'audio.wav'));
+    const { job_id } = await accepted(service.start(join(allowed, 'audio.wav')));
     const st = await service.status(job_id, 10);
     expect(st).toMatchObject({ job_id, state: 'done', progress_percent: 100, error: null });
     expect(st.message).toContain('終わりました');
@@ -207,7 +207,7 @@ describe('TranscribeService.status', () => {
 
   it('returns at the deadline with a running estimate', async () => {
     await withEnv({ FAKE_CLI_SLEEP: '3' }, async () => {
-      const { job_id } = await service.start(join(allowed, 'audio.wav'));
+      const { job_id } = await accepted(service.start(join(allowed, 'audio.wav')));
       const t0 = Date.now();
       const st = await service.status(job_id, 0.5);
       expect(Date.now() - t0).toBeLessThan(2000);
@@ -231,7 +231,7 @@ describe('TranscribeService.status', () => {
 
   it('shows why a job failed', async () => {
     await withEnv({ FAKE_CLI_EXIT: '5' }, async () => {
-      const { job_id } = await service.start(join(allowed, 'audio.wav'));
+      const { job_id } = await accepted(service.start(join(allowed, 'audio.wav')));
       const st = await service.status(job_id, 10);
       expect(st).toMatchObject({ state: 'failed', progress_percent: null, error: { exit_code: 5 } });
       expect(st.error?.stderr_tail).toContain('fake failure');
@@ -246,7 +246,7 @@ describe('TranscribeService.status', () => {
   it('takes over a job whose server died, and finishes it', async () => {
     const path = join(allowed, 'audio.wav');
     const jobId = makeJobId(await hashFile(path));
-    const media = { kind: 'audio' as const, durationSec: 6.9, width: null, height: null, fps: null, frameRate: null, rotation: 0 };
+    const media = { kind: 'audio' as const, durationSec: 6.9, width: null, height: null, fps: null, frameRate: null, rotation: 0, channels: 1 };
     await store.write(enterPhase(newJob({ jobId, sourcePath: path, media, ownerPid: await deadPid(), now: new Date() }), 'transcribe', new Date()));
     const st = await service.status(jobId, 10);
     expect(st.state).toBe('done');
@@ -263,7 +263,7 @@ describe('TranscribeService.status', () => {
 
   it('returns by the deadline counted from when it was called', async () => {
     await withEnv({ FAKE_CLI_SLEEP: '3' }, async () => {
-      const { job_id } = await service.start(join(allowed, 'audio.wav'));
+      const { job_id } = await accepted(service.start(join(allowed, 'audio.wav')));
       const t0 = Date.now();
       await service.status(job_id, 1);
       expect(Date.now() - t0).toBeLessThan(1_500);
@@ -272,8 +272,8 @@ describe('TranscribeService.status', () => {
 
   it('reports the queue position while another job runs first', async () => {
     await withEnv({ FAKE_CLI_SLEEP: '1' }, async () => {
-      const a = await service.start(join(allowed, 'audio.wav'));
-      const b = await service.start(join(allowed, 'audio.m4a'));
+      const a = await accepted(service.start(join(allowed, 'audio.wav')));
+      const b = await accepted(service.start(join(allowed, 'audio.m4a')));
       const st = await service.status(b.job_id, 0);
       expect(st).toMatchObject({ state: 'queued', jobs_ahead: 1 });
       expect(st.message).toContain('前に1件');
@@ -286,7 +286,7 @@ describe('TranscribeService.recover', () => {
   it('picks up unfinished jobs left by a server that died', async () => {
     const path = join(allowed, 'audio.wav');
     const jobId = makeJobId(await hashFile(path));
-    const media = { kind: 'audio' as const, durationSec: 6.9, width: null, height: null, fps: null, frameRate: null, rotation: 0 };
+    const media = { kind: 'audio' as const, durationSec: 6.9, width: null, height: null, fps: null, frameRate: null, rotation: 0, channels: 1 };
     await store.write(newJob({ jobId, sourcePath: path, media, ownerPid: await deadPid(), now: new Date() }));
     await expect(service.recover()).resolves.toBe(1);
     const rec = await runner.waitForTerminal(jobId, 10_000);
@@ -342,7 +342,7 @@ describe('TranscribeService while the model is downloaded on first use', () => {
     const fake = fakeModel();
     buildWith(fake.model);
     const t0 = Date.now();
-    const res = await service.start(join(allowed, 'audio.wav'));
+    const res = await accepted(service.start(join(allowed, 'audio.wav')));
     expect(Date.now() - t0).toBeLessThan(2_000);
     expect(res).toMatchObject({ state: 'queued', model_download_required: true });
     expect(res.message).toContain('初回だけ、文字起こしのモデル（約4.3GB）をダウンロードしてから始めます');
@@ -351,13 +351,13 @@ describe('TranscribeService while the model is downloaded on first use', () => {
 
   it('says how much is left when part of the model is already there', async () => {
     buildWith(fakeModel({ bytes: 1_000_000_000 }).model);
-    const res = await service.start(join(allowed, 'audio.wav'));
+    const res = await accepted(service.start(join(allowed, 'audio.wav')));
     expect(res.message).toContain('ダウンロードの続き（残り約3.3GB）');
   });
 
   it('does not mention a download when the model is ready', async () => {
     buildWith(fakeModel({ ready: true }).model);
-    const res = await service.start(join(allowed, 'audio.wav'));
+    const res = await accepted(service.start(join(allowed, 'audio.wav')));
     expect(res.model_download_required).toBe(false);
     expect(res.message).not.toContain('モデル');
   });
@@ -379,8 +379,8 @@ describe('TranscribeService while the model is downloaded on first use', () => {
   it('reports the download for every job waiting on it, not only the first', async () => {
     const fake = fakeModel({ bytes: 1_300_000_000 });
     buildWith(fake.model);
-    await service.start(join(allowed, 'audio.wav'));
-    const second = await service.start(join(allowed, 'audio.m4a'));
+    await accepted(service.start(join(allowed, 'audio.wav')));
+    const second = await accepted(service.start(join(allowed, 'audio.m4a')));
     const st = await service.status(second.job_id, 0);
     expect(st).toMatchObject({ state: 'queued', model_download: { downloaded_bytes: 1_300_000_000 } });
     fake.finish();
@@ -390,7 +390,7 @@ describe('TranscribeService while the model is downloaded on first use', () => {
     const ready = fakeModel({ ready: true });
     ready.finish();
     buildWith(ready.model);
-    const first = await service.start(join(allowed, 'audio.wav'));
+    const first = await accepted(service.start(join(allowed, 'audio.wav')));
     expect(await service.status(first.job_id, 10)).toMatchObject({ state: 'done' });
     await runner.shutdown();
     const { SrtError } = await import('../src/errors.js');
@@ -401,7 +401,7 @@ describe('TranscribeService while the model is downloaded on first use', () => {
   it('passes on the code of a failed download and whether trying again can help', async () => {
     const fake = fakeModel({ failWith: { message: '文字起こしのモデルをダウンロードできませんでした（…）', exitCode: null, stderrTail: '', code: 'model_download_failed', retryable: true } });
     buildWith(fake.model);
-    const { job_id } = await service.start(join(allowed, 'audio.wav'));
+    const { job_id } = await accepted(service.start(join(allowed, 'audio.wav')));
     expect(await service.status(job_id, 10)).toMatchObject({
       state: 'failed', model_download: null, error: { code: 'model_download_failed', retryable: true },
     });
@@ -410,7 +410,7 @@ describe('TranscribeService while the model is downloaded on first use', () => {
   it('reports the download in transcribe_status, keeping progress_percent for the transcription', async () => {
     const fake = fakeModel({ bytes: 1_300_000_000 });
     buildWith(fake.model);
-    const { job_id } = await service.start(join(allowed, 'audio.wav'));
+    const { job_id } = await accepted(service.start(join(allowed, 'audio.wav')));
     const t0 = Date.now();
     const st = await service.status(job_id, 1);
     expect(Date.now() - t0).toBeLessThan(2_500);

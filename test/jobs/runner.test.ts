@@ -49,7 +49,7 @@ async function addJob(fixture = 'audio.wav', ownerPid = process.pid): Promise<Jo
   const src = join(root, `src-${counter}-${fixture}`);
   await copyFile(join(FIXTURES, fixture), src);
   const media = fixture === 'broken.mp3'
-    ? { kind: 'audio' as const, durationSec: 5, width: null, height: null, fps: null, frameRate: null, rotation: 0 }
+    ? { kind: 'audio' as const, durationSec: 5, width: null, height: null, fps: null, frameRate: null, rotation: 0, channels: 1 }
     : await probeMedia(src, FFPROBE);
   const jobId = counter.toString(16).padStart(16, '0');
   const info = await stat(src);
@@ -234,7 +234,8 @@ describe('JobRunner checks the file again before working on it', () => {
       await symlink(join(outside, 'secret.wav'), job.sourcePath);
       runner.enqueue(job.jobId);
       const rec = await runner.waitForTerminal(job.jobId, 10_000);
-      expect(rec).toMatchObject({ state: 'failed', error: { message: expect.stringContaining('受付のあと') } });
+      // 理由まで確かめる（コピーで日時が変わるので、「書き換えられた」の確かめでも止まってしまうため）
+      expect(rec).toMatchObject({ state: 'failed', error: { message: expect.stringContaining('許可したフォルダの外') } });
     } finally {
       await removeDir(outside);
     }
@@ -334,6 +335,35 @@ describe('JobRunner keeps one transcription at a time and never gets stuck', () 
       await waitUntilIdle(flaky, job.jobId);
       expect(await store.read(job.jobId)).toMatchObject({ state: 'done', error: null });
       expect(await exists(store.paths(job.jobId).raw)).toBe(true);
+    } finally {
+      await flaky.shutdown();
+    }
+  });
+
+  it('records a job as done when its result is in place, even if the record cannot be read while the failure is handled', async () => {
+    let armed = false;
+    let readsAfterArming = 0;
+    class FlakyStore extends JobStore {
+      override async read(jobId: string): Promise<JobRecord | null> {
+        if (armed) {
+          readsAfterArming += 1;
+          // 2・3回目（完了を書くときと、その読み直し）に加えて、4回目（思わぬ失敗を記録する最初の読み込み）も失敗させる
+          if (readsAfterArming >= 2 && readsAfterArming <= 4) return null;
+        }
+        return super.read(jobId);
+      }
+      override async write(rec: JobRecord): Promise<JobRecord> {
+        const saved = await super.write(rec);
+        if (rec.phase === 'transcribe') armed = true;
+        return saved;
+      }
+    }
+    const flaky = new JobRunner({ store: new FlakyStore(join(root, 'home', 'jobs')), config, pid: process.pid, lockFile, lockRetryMs: 30 });
+    try {
+      const job = await addJob();
+      flaky.enqueue(job.jobId);
+      await waitUntilIdle(flaky, job.jobId);
+      expect(await store.read(job.jobId)).toMatchObject({ state: 'done', error: null });
     } finally {
       await flaky.shutdown();
     }

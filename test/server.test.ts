@@ -24,6 +24,7 @@ beforeEach(async () => {
   await mkdir(allowed, { recursive: true });
   await copyFile(join(FIXTURES, 'audio.wav'), join(allowed, 'talk.wav'));
   await copyFile(join(FIXTURES, 'portrait.mp4'), join(allowed, 'short.mp4'));
+  await copyFile(join(FIXTURES, 'stereo_two_speakers.mp3'), join(allowed, 'pair.mp3'));
   const config: Config = Object.freeze({
     allowedDirs: [allowed], homeDir: join(root, 'home'), cliPath: FAKE_CLI,
     modelDir: await makeModelDir(root), ffmpegPath: FFMPEG, ffprobePath: FFPROBE, binDirs: [],
@@ -141,5 +142,37 @@ describe('cohere-srt MCP server', () => {
   it('rejects arguments of the wrong type before running anything', async () => {
     const bad = await call('transcribe_start', { path: 42 });
     expect(bad.isError).toBe(true);
+    const unknownSplit = await call('transcribe_start', { path: join(allowed, 'pair.mp3'), split: 'both' });
+    expect(unknownSplit.isError).toBe(true);
+  });
+});
+
+describe('transcribe_start の split（左右の話者ごとに分けるか）', () => {
+  it('none と left_right を受け取り、省いてもよい（既定値は無い）', async () => {
+    const { tools } = await client.listTools();
+    const start = tools.find((t) => t.name === 'transcribe_start');
+    expect(start?.inputSchema.required).toEqual(['path']);
+    expect(start?.inputSchema.properties?.split).toMatchObject({ enum: ['none', 'left_right'] });
+    expect(start?.inputSchema.properties?.split).not.toHaveProperty('default');
+    expect(start?.description).toContain('needs_split_choice');
+  });
+
+  it('省くと、左右に1人ずつの2人の収録なら受け付けずに聞く（job_id は返さない）', async () => {
+    const res = await call('transcribe_start', { path: join(allowed, 'pair.mp3') });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toMatchObject({ state: 'needs_split_choice', stereo: { verdict: 'two_speakers' } });
+    expect(res.structuredContent).not.toHaveProperty('job_id');
+  });
+
+  it('left_right で分けられない音声なら、種類つきのエラーで返る', async () => {
+    const mono = await call('transcribe_start', { path: join(allowed, 'talk.wav'), split: 'left_right' });
+    expect(mono).toMatchObject({ isError: true, structuredContent: { error: 'not_stereo' } });
+  });
+
+  it('left_right なら左右を別々に文字起こしする', async () => {
+    const started = await call('transcribe_start', { path: join(allowed, 'pair.mp3'), split: 'left_right' });
+    expect(started.structuredContent).toMatchObject({ split: 'left_right', stereo: { verdict: 'two_speakers' } });
+    const status = await call('transcribe_status', { job_id: started.structuredContent?.job_id, wait_seconds: 10 });
+    expect(status.structuredContent).toMatchObject({ state: 'done', split: 'left_right' });
   });
 });

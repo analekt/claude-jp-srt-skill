@@ -5,13 +5,18 @@
  * unsupported_mac は、Apple Siliconで macOS 14 以降の Mac でないとき（transcribe_start が最初に確かめる。拡張のマニフェストでは CPU を指定できない）。
  * permission_denied は、macOS がファイルを読むのを止めたとき（デスクトップ・書類・外付けなどの確認で「許可しない」を押したときなど）。
  * モデルのダウンロード中はエラーにしない（受け付けて、transcribe_status で進み具合を返す）。
- * job_not_done は、文字起こしが終わっていないのに get_text・build_srt を呼んだとき
+ * job_not_done は、文字起こしが終わっていないのに get_text・build_srt を呼んだとき。
+ * not_stereo は、左右の話者ごとに分けるよう頼まれた（split: "left_right"）のに、音声が左右2チャンネルのステレオでないとき（モノラル、5.1チャンネルなど）。
+ * not_two_speakers は、ステレオだが左右に1人ずつではないとき（左右がほぼ同じ音か、片側に話し声が無い）。
+ * どちらもジョブを作る前に投げる。Claude は理由をユーザーに伝え、いつもどおり1つのSRTを作るか聞く
  */
 export const ERROR_CODES = [
   'path_not_allowed',
   'file_not_found',
   'unsupported_format',
   'vertical_video',
+  'not_stereo',
+  'not_two_speakers',
   'model_not_ready',
   'ffmpeg_not_found',
   'not_enough_space',

@@ -1,5 +1,6 @@
 import type { MediaInfo } from '../media.js';
-import type { JobError, JobRecord, Phase } from './record.js';
+import type { SplitMode } from '../stereo/split.js';
+import { recordVersion, type JobError, type JobRecord, type Phase } from './record.js';
 
 /** ジョブの記録を変える関数。どれも元の記録は変えず、新しい記録を返す */
 
@@ -16,14 +17,18 @@ export interface NewJobInput {
   readonly ownerPid: number;
   readonly now: Date;
   readonly stamp?: SourceStamp;
+  /** 話者ごとに分けるか（省略すると分けない） */
+  readonly split?: SplitMode;
 }
 
 export function newJob(input: NewJobInput): JobRecord {
+  const split = input.split ?? 'none';
   return Object.freeze({
-    version: 1,
+    version: recordVersion(split),
     jobId: input.jobId,
     sourcePath: input.sourcePath,
     media: input.media,
+    split,
     state: 'queued',
     phase: null,
     ownerPid: input.ownerPid,

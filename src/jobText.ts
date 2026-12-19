@@ -34,6 +34,14 @@ export class JobTextLoader {
       throw new SrtError('job_not_found', `受付番号 ${jobId} が見つかりません。transcribe_start からやり直してください`);
     }
     assertDone(rec);
+    if (rec.split === 'left_right') {
+      // 手順2（話者の判定と、話者ごとの読み込み・書き出し）で置き換える。それまではサーバーの不具合と取り違えないよう、種類つきで返す
+      throw new SrtError(
+        'job_not_done',
+        '話者ごとに分けた文字起こしを字幕にする機能は、まだできていません（開発中）。'
+          + 'いつもどおり1つのSRTにするなら、split: "none" で transcribe_start を呼び直してください',
+      );
+    }
     const rawPath = this.store.paths(jobId).raw;
     const info = await stat(rawPath).catch(() => null);
     if (info === null) {

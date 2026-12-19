@@ -3,7 +3,7 @@ import { chmod, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { JobTextLoader } from '../src/jobText.js';
 import { JobStore } from '../src/jobs/store.js';
-import { enterPhase, fail, newJob } from '../src/jobs/transitions.js';
+import { enterPhase, fail, finish, newJob } from '../src/jobs/transitions.js';
 import { AUDIO_MEDIA, makeRaw, makeTmpDir, removeDir, seedDoneJob } from './helpers.js';
 
 const JOB = '0123456789abcdef';
@@ -50,6 +50,16 @@ describe('JobTextLoader', () => {
     const err = await loader.load(JOB).catch((e: unknown) => e);
     expect(err).toMatchObject({ code: 'job_not_done' });
     expect((err as Error).message).toContain(next);
+  });
+
+  it('話者ごとに分けたジョブは、まだ読めないことをはっきり伝える（結果が無いとは言わない）', async () => {
+    const rec = newJob({ jobId: JOB, sourcePath: join(root, 'a.mp3'), media: AUDIO_MEDIA, ownerPid: process.pid, now: new Date(), split: 'left_right' });
+    await store.write(finish(rec, new Date()));
+    const err = await loader.load(JOB).catch((e: unknown) => e);
+    // サーバーの不具合（internal_error）と取り違えないよう、種類つきで返し、1つのSRTにする呼び方を添える
+    expect(err).toMatchObject({ code: 'job_not_done' });
+    expect((err as Error).message).toContain('まだ');
+    expect((err as Error).message).toContain('split: "none"');
   });
 
   it('完了しているのに結果のファイルが無ければ、transcribe_start からやり直すよう伝える', async () => {

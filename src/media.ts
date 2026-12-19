@@ -19,11 +19,17 @@ export const MediaInfoSchema = z.object({
   /** 「30000/1001」のような正確な値。フレームへの吸着に使う */
   frameRate: z.string().nullable(),
   rotation: z.number(),
+  /**
+   * 1本目の音声のチャンネル数（2＝ステレオ）。話者ごとに分けられるかの判定に使う。
+   * 分からないとき（v0.1.0 が書いた記録など）は null
+   */
+  channels: z.number().int().positive().nullable().default(null),
 });
 export type MediaInfo = z.infer<typeof MediaInfoSchema>;
 
 const StreamSchema = z.object({
   codec_type: z.string(),
+  channels: z.number().optional(),
   width: z.number().optional(),
   height: z.number().optional(),
   r_frame_rate: z.string().optional(),
@@ -84,7 +90,7 @@ export async function probeMedia(file: string, ffprobePath: string, signal?: Abo
   const args = [
     '-v', 'error',
     '-show_entries',
-    'format=duration:stream=codec_type,width,height,r_frame_rate,avg_frame_rate,duration'
+    'format=duration:stream=codec_type,channels,width,height,r_frame_rate,avg_frame_rate,duration'
       + ':stream_side_data=rotation:stream_tags=rotate:stream_disposition=attached_pic',
     '-of', 'json',
     ...input,
@@ -121,10 +127,14 @@ export function parseProbe(raw: unknown): MediaInfo {
   if (durationSec === null) {
     throw new SrtError('unsupported_format', '長さを読み取れないファイルです');
   }
+  // 左右の判定と、左右に分ける変換は、1本目の音声（ffmpeg の 0:a:0）を読むので、そのチャンネル数を見る。
+  // 分けない変換は -map を付けずに ffmpeg に選ばせる（既定の印のある音声、その中でチャンネルの多いもの）。
+  // そのため、音声が2本以上あって ffmpeg が2本目以降を選ぶファイルでは、判定と分けない変換が読む音声が違う（手順2でそろえる）
+  const channels = channelCount(audio[0]);
 
   const video = streams.find((s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1);
   if (!video || !video.width || !video.height) {
-    return { kind: 'audio', durationSec, width: null, height: null, fps: null, frameRate: null, rotation: 0 };
+    return { kind: 'audio', durationSec, width: null, height: null, fps: null, frameRate: null, rotation: 0, channels };
   }
   const rotation = rotationOf(video);
   const quarterTurn = Math.abs(rotation) % 180 === 90;
@@ -138,7 +148,13 @@ export function parseProbe(raw: unknown): MediaInfo {
     fps: fps === null ? null : Math.round(fps * 1000) / 1000,
     frameRate,
     rotation,
+    channels,
   };
+}
+
+function channelCount(stream: Stream | undefined): number | null {
+  const n = stream?.channels;
+  return n !== undefined && Number.isInteger(n) && n > 0 ? n : null;
 }
 
 /** 縦長の動画を止める。正方形と音声は通す */

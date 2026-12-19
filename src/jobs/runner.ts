@@ -5,11 +5,14 @@ import { locateBinary, type Config } from '../config.js';
 import { describeError } from '../errors.js';
 import { log } from '../log.js';
 import type { ModelOutcome } from '../modelDownload.js';
+import type { SplitMode } from '../stereo/split.js';
 import { killLeftover, removeStaleParts, stopLeftoversUnder } from './leftover.js';
 import { isProcessAlive, releaseLock, tryAcquireLock } from './lock.js';
-import { runPipeline, type PhaseTimeouts, type PipelineOutcome } from './pipeline.js';
+import { runPipeline } from './pipeline.js';
+import type { PhaseTimeouts, PipelineOutcome } from './pipelineSteps.js';
 import { isTerminal, type JobRecord } from './record.js';
-import type { JobStore } from './store.js';
+import { runStereoPipeline } from './stereoPipeline.js';
+import { resultFiles, type JobStore } from './store.js';
 import { adopt, enterPhase, fail, finish, withChild } from './transitions.js';
 
 export interface RunnerDeps {
@@ -165,7 +168,9 @@ export class JobRunner {
     if (rec === null) return;
 
     const lost = new AbortController();
-    const outcome = await runPipeline(rec, paths, {
+    // 話者ごとに分けるジョブは、左右を別々に文字起こしする（どちらも同じロックの中で続けて行う）
+    const pipeline = rec.split === 'left_right' ? runStereoPipeline : runPipeline;
+    const outcome = await pipeline(rec, paths, {
       config: this.deps.config,
       signal: AbortSignal.any([this.abort.signal, lost.signal]),
       timeouts: this.deps.timeouts,
@@ -194,18 +199,32 @@ export class JobRunner {
   }
 
   /**
-   * 思わぬ例外で止まったジョブを、失敗として記録する。ただし結果（cohere_raw.txt）がもう置いてあれば、
-   * 文字起こしは済んでいて最後の記録だけが書けなかったので、完了として記録する（同じ中身なので結果は正しい）
+   * 思わぬ例外で止まったジョブを、失敗として記録する。ただし結果（cohere_raw.txt。話者ごとに分けるジョブは
+   * 左右の文字起こしと speakers.json）がすべて置いてあれば、文字起こしは済んでいて最後の記録だけが書けなかったので、
+   * 完了として記録する（同じ中身なので結果は正しい）
    */
   private async failUnexpected(jobId: string, e: unknown): Promise<void> {
     try {
       const error = { message: `処理中にエラーが起きました: ${describeError(e)}`, exitCode: null, stderrTail: '' };
-      const hasResult = await access(this.deps.store.paths(jobId).raw).then(() => true, () => false);
-      const close = (r: JobRecord) => (hasResult ? finish(r, this.now()) : fail(r, error, this.now()));
+      // 記録は読まずに調べる（記録が一時的に読めないだけで、結果のそろったジョブを失敗にしない）。
+      // どちらの形かは、書くときに読み直した記録の split で選ぶ
+      const inPlace = await this.resultsInPlace(jobId);
+      const close = (r: JobRecord) => (inPlace[r.split] ? finish(r, this.now()) : fail(r, error, this.now()));
       await this.update(jobId, (r) => (isTerminal(r.state) ? r : close(r)));
     } catch (again) {
       log.error(`ジョブ ${jobId} の失敗を記録できませんでした`, again);
     }
+  }
+
+  /** 分けない・左右に分ける、それぞれの形で、結果のファイルがすべてそろっているか */
+  private async resultsInPlace(jobId: string): Promise<Readonly<Record<SplitMode, boolean>>> {
+    const paths = this.deps.store.paths(jobId);
+    const allThere = async (split: SplitMode) => {
+      const found = await Promise.all(resultFiles({ split }, paths).map((f) => access(f).then(() => true, () => false)));
+      return found.every(Boolean);
+    };
+    const [none, leftRight] = await Promise.all([allThere('none'), allThere('left_right')]);
+    return { none, left_right: leftRight };
   }
 
   /**
