@@ -6,6 +6,7 @@ import { OutputLedger } from '../src/outputs.js';
 import { readSrt } from '../src/srt/srtFile.js';
 import { SubtitleService } from '../src/subtitleService.js';
 import { makeRaw, makeTmpDir, removeDir, seedDoneJob, VIDEO_MEDIA } from './helpers.js';
+import { monoView } from './splitJob.js';
 
 const JOB = '0123456789abcdef';
 const SENTENCES = ['一つ目の文です。', '二つ目の文です。', '三つ目の文です。', '四つ目の文です。', '五つ目の文です。'];
@@ -36,7 +37,7 @@ afterEach(async () => {
 });
 
 const build = (over: Partial<Parameters<SubtitleService['buildSrt']>[0]> = {}) =>
-  service.buildSrt({ jobId: JOB, lines: 2, charsPerLine: 20, corrections: [], review: [], ...over });
+  service.buildSrt({ jobId: JOB, lines: 2, charsPerLine: 20, corrections: [], review: [], ...over }).then(monoView);
 
 describe('SubtitleService.getText', () => {
   it('番号・開始・終了・本文の表を、offset から limit 文ずつ返す', async () => {
@@ -189,7 +190,7 @@ describe('SubtitleService.buildSrt', () => {
     await writeFile(video, 'video');
     const id = 'fedcba9876543210';
     await seedDoneJob(store, { jobId: id, sourcePath: video, media: VIDEO_MEDIA, raw: makeRaw(SENTENCES) });
-    const res = await service.buildSrt({ jobId: id, lines: 1, charsPerLine: 20, corrections: [], review: [] });
+    const res = monoView(await service.buildSrt({ jobId: id, lines: 1, charsPerLine: 20, corrections: [], review: [] }));
     expect(res.settings.frame_rate).toBe('30000/1001');
     expect(res.font_size_max.source).toEqual({ width: 1280, px: 57 });
     const frame = 1001 / 30000;

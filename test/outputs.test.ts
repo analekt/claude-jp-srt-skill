@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { chmod, lstat, mkdir, readdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  chooseOutputPaths, OutputConflict, OutputLedger, outputPaths, OWN_FILE_MAX_BYTES, writeOutput,
+  chooseOutputPaths, chooseSpeakerPaths, OutputConflict, OutputLedger, outputPaths, OWN_FILE_MAX_BYTES, speakerOutputPaths,
+  writeOutput,
 } from '../src/outputs.js';
 import { makeTmpDir, removeDir } from './helpers.js';
 
@@ -191,5 +192,45 @@ describe('chooseOutputPaths と OutputLedger（自分で書いたファイルだ
     const file = join(root, 'outputs.json');
     await writeFile(file, '{壊れた');
     expect(await new OutputLedger(file).load()).toEqual(new Map());
+  });
+});
+
+describe('話者ごとの名前（speakerOutputPaths・chooseSpeakerPaths）', () => {
+  const base = () => outputPaths(join(allowed, '対談.wav'));
+
+  it('「名前_L.srt」と「名前_L_修正一覧.md」。修正一覧の見出しの名前は「名前_L」', () => {
+    expect(speakerOutputPaths(base(), 'L')).toEqual({
+      dir: allowed, stem: '対談_L', srt: join(allowed, '対談_L.srt'), report: join(allowed, '対談_L_修正一覧.md'),
+    });
+  });
+
+  it('2つ目以降は「名前_2_R.srt」。見出しの名前は番号を付けない', () => {
+    expect(speakerOutputPaths(base(), 'R', 2)).toEqual({
+      dir: allowed, stem: '対談_R', srt: join(allowed, '対談_2_R.srt'), report: join(allowed, '対談_2_R_修正一覧.md'),
+    });
+  });
+
+  it('何も無ければ、番号を付けない', async () => {
+    expect(await chooseSpeakerPaths(base(), ['L', 'R'], new Map())).toEqual([
+      speakerOutputPaths(base(), 'L'), speakerOutputPaths(base(), 'R'),
+    ]);
+  });
+
+  it('1つでも人のファイルがあれば、全部のファイルを同じ番号にそろえる', async () => {
+    await writeFile(join(allowed, '対談_R_修正一覧.md'), 'メモ');
+    expect(await chooseSpeakerPaths(base(), ['L', 'R'], new Map())).toEqual([
+      speakerOutputPaths(base(), 'L', 2), speakerOutputPaths(base(), 'R', 2),
+    ]);
+  });
+
+  it('書く話者だけを見る（書かない側の名前に人のファイルがあっても番号を変えない）', async () => {
+    await writeFile(join(allowed, '対談_R.srt'), '人の字幕');
+    expect(await chooseSpeakerPaths(base(), ['L'], new Map())).toEqual([speakerOutputPaths(base(), 'L')]);
+  });
+
+  it('使える番号が無ければ、片付けるよう伝える', async () => {
+    const taken = Array.from({ length: 99 }, (_, i) => speakerOutputPaths(base(), 'L', i + 1).srt);
+    await Promise.all(taken.map((p) => writeFile(p, 'x')));
+    await expect(chooseSpeakerPaths(base(), ['L'], new Map())).rejects.toThrow(/片付けて/);
   });
 });

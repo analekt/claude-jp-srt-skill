@@ -175,4 +175,32 @@ describe('transcribe_start の split（左右の話者ごとに分けるか）',
     const status = await call('transcribe_status', { job_id: started.structuredContent?.job_id, wait_seconds: 10 });
     expect(status.structuredContent).toMatchObject({ state: 'done', split: 'left_right' });
   });
+
+  it('left_right のジョブは、話者と注の列つきで読み、話者ごとの SRT を書く', async () => {
+    const started = await call('transcribe_start', { path: join(allowed, 'pair.mp3'), split: 'left_right' });
+    const jobId = started.structuredContent?.job_id as string;
+    await call('transcribe_status', { job_id: jobId, wait_seconds: 10 });
+
+    const page = await call('get_text', { job_id: jobId });
+    expect(page.isError).toBeFalsy();
+    expect(page.structuredContent).toBeUndefined();
+    const [head, ...rows] = textOf(page).split('\n').filter(Boolean);
+    expect(head).toContain('番号<TAB>話者<TAB>開始<TAB>終了<TAB>本文<TAB>注');
+    expect(head).toContain('next_offset=null');
+    expect(head).toContain('表に出していません');
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).toMatch(/^\d+\t[LR]\t[0-9:.]+\t[0-9:.]+\t[^\t]+\t[^\t]*$/);
+
+    const built = await call('build_srt', {
+      job_id: jobId, lines: 2, chars_per_line: 20, backchannels: 'drop', speaker_overrides: [{ id: 1, speaker: 'L' }], drop: [999],
+    });
+    expect(built.isError).toBeFalsy();
+    expect(built.structuredContent).toMatchObject({ split: 'left_right', edits: { rejected: [{ id: 999, field: 'drop' }] } });
+    const speakers = built.structuredContent?.speakers as Record<string, { srt_path: string }>;
+    expect(Object.keys(speakers).length).toBeGreaterThan(0);
+    for (const [side, v] of Object.entries(speakers)) expect(v.srt_path).toBe(join(await realpath(allowed), `pair_${side}.srt`));
+
+    const wrong = await call('build_srt', { job_id: jobId, lines: 2, chars_per_line: 20, speaker_overrides: [{ id: 1, speaker: 'C' }] });
+    expect(wrong.isError).toBe(true);
+  });
 });

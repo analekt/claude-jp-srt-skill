@@ -11,6 +11,7 @@ import { readSrt } from '../src/srt/srtFile.js';
 import { SubtitleService } from '../src/subtitleService.js';
 import { HAS_SAMPLE, sampleJson, sampleText } from './srt/golden.js';
 import { makeTmpDir, removeDir, seedDoneJob } from './helpers.js';
+import { monoView } from './splitJob.js';
 
 const JOB = '0123456789abcdef';
 
@@ -50,15 +51,15 @@ describe.skipIf(!HAS_SAMPLE)('55分の収録で、build_srt が試作と同じ�
 
   // 試作には句読点の置き換えが無いので、基準と比べるときは句読点を残す（keep）
   it('修正なしの2行20字（句読点を残す）は w20l2.srt と同じ', async () => {
-    const res = await service.buildSrt({
+    const res = monoView(await service.buildSrt({
       jobId: JOB, lines: 2, charsPerLine: 20, corrections: [], review: [], punctuation: 'keep',
-    });
+    }));
     expect(await readFile(res.srt_path, 'utf8')).toBe(sampleText('w20l2.srt'));
     expect(res.check.summary).toBe(sampleText('w20l2.check.txt').split('\n')[0]);
   });
 
   it('既定では、w20l2.srt と同じ時刻のまま、句読点だけを半角スペースにする', async () => {
-    const res = await service.buildSrt({ jobId: JOB, lines: 2, charsPerLine: 20, corrections: [], review: [] });
+    const res = monoView(await service.buildSrt({ jobId: JOB, lines: 2, charsPerLine: 20, corrections: [], review: [] }));
     const srt = await readFile(res.srt_path, 'utf8');
     expect(srt).not.toMatch(/[、。]/);
     expect(readSrt(srt)).toEqual(applyPunctuation(readSrt(sampleText('w20l2.srt')), 'space'));
@@ -67,9 +68,9 @@ describe.skipIf(!HAS_SAMPLE)('55分の収録で、build_srt が試作と同じ�
 
   it('修正あり（句読点を残す）は w20l2_fixed.srt と修正一覧.md と同じ', async () => {
     const corr = sampleJson<{ corrections: never[]; review: never[] }>('corrections.json');
-    const res = await service.buildSrt({
+    const res = monoView(await service.buildSrt({
       jobId: JOB, lines: 2, charsPerLine: 20, corrections: corr.corrections, review: corr.review, punctuation: 'keep',
-    });
+    }));
     expect(await readFile(res.srt_path, 'utf8')).toBe(sampleText('w20l2_fixed.srt'));
     expect(await readFile(res.report_path, 'utf8')).toBe(sampleText('修正一覧.md'));
     expect(res.report_path).toBe(join(allowed, `${stem}_修正一覧.md`));

@@ -1,11 +1,11 @@
-import { access, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { locateBinary, type Config } from './config.js';
 import { describeError, SrtError } from './errors.js';
 import { hashFile, isJobId, makeJobId, settingsFor } from './jobId.js';
 import { isProcessAlive } from './jobs/lock.js';
 import { isTerminal, type JobRecord } from './jobs/record.js';
 import type { JobRunner } from './jobs/runner.js';
-import { resultFiles, type JobStore } from './jobs/store.js';
+import { hasCompleteResult, type JobStore } from './jobs/store.js';
 import { adopt, newJob, retry, withSource, type SourceStamp } from './jobs/transitions.js';
 import { log } from './log.js';
 import { assertFfmpegReady, assertHorizontal, probeMedia, type MediaInfo } from './media.js';
@@ -147,12 +147,11 @@ export class TranscribeService {
 
   /**
    * 使い回せる結果（終わったジョブと、文字起こしの出力）が残っているか。
-   * 話者ごとに分けるジョブは、左右の文字起こしと speakers.json がすべてそろっているとき
+   * 話者ごとに分けるジョブは、左右の文字起こし・左右の音量と、今の形（version 2）の speakers.json がそろっているとき
    */
   private async hasResult(rec: JobRecord | null): Promise<boolean> {
     if (rec === null || rec.state !== 'done') return false;
-    const found = await Promise.all(resultFiles(rec, this.deps.store.paths(rec.jobId)).map(exists));
-    return found.every(Boolean);
+    return hasCompleteResult(rec, this.deps.store.paths(rec.jobId));
   }
 
   async status(jobId: string, waitSec?: number, signal?: AbortSignal): Promise<StatusView> {
@@ -238,8 +237,4 @@ export class TranscribeService {
 
 function sameSource(rec: JobRecord, file: Accepted): boolean {
   return rec.sourcePath === file.path && rec.sourceSize === file.stamp.size && rec.sourceMtimeMs === file.stamp.mtimeMs;
-}
-
-async function exists(path: string): Promise<boolean> {
-  return access(path).then(() => true, () => false);
 }

@@ -90,6 +90,9 @@ export async function checkResult(
   if (result.timedOut) {
     return failure({ message: `${what}（${limitText(limitMs)}たっても終わらないので止めました）`, exitCode: null }, logPath);
   }
+  if (result.stdoutError !== undefined) {
+    return failure({ message: `${what}（出力を読めませんでした: ${result.stdoutError}）`, exitCode: null }, logPath);
+  }
   if (result.spawnError !== null) {
     return failure({ message: `${what}（起動できません: ${result.spawnError}）`, exitCode: null }, logPath);
   }

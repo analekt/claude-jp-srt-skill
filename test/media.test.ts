@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { assertHorizontal, demuxerFor, MediaInfoSchema, parseFrameRate, parseProbe, probeMedia } from '../src/media.js';
+import {
+  assertHorizontal, audioDurationOf, audioStreamArgs, demuxerFor, MediaInfoSchema, parseFrameRate, parseProbe, probeMedia,
+} from '../src/media.js';
 
 describe('demuxerFor', () => {
   it('fixes the reader by extension', () => {
@@ -89,6 +91,22 @@ describe('parseProbe', () => {
     expect(m.durationSec).toBe(3.25);
   });
 
+  it('keeps the length of the first audio stream, which can be shorter than the file (video)', () => {
+    const m = parseProbe(probe([video(1920, 1080), { ...audio, duration: '9.75' }, { ...audio, duration: '20' }], '30'));
+    expect(m).toMatchObject({ durationSec: 30, audioDurationSec: 9.75 });
+    expect(audioDurationOf(m)).toBe(9.75);
+    const audioOnly = parseProbe(probe([{ ...audio, duration: '3.25' }], '3.3'));
+    expect(audioOnly).toMatchObject({ kind: 'audio', durationSec: 3.3, audioDurationSec: 3.25 });
+  });
+
+  it('falls back to the file length when the audio stream has no usable length (and for records saved before)', () => {
+    const m = parseProbe(probe([video(1920, 1080), { ...audio, duration: 'N/A' }], '30'));
+    expect(m).not.toHaveProperty('audioDurationSec');
+    expect(audioDurationOf(m)).toBe(30);
+    const old = { kind: 'audio', durationSec: 3, width: null, height: null, fps: null, frameRate: null, rotation: 0, channels: 2 };
+    expect(audioDurationOf(MediaInfoSchema.parse(old))).toBe(3);
+  });
+
   it('uses avg_frame_rate when r_frame_rate is unusable', () => {
     const m = parseProbe(probe([video(1280, 720, { r_frame_rate: '0/0', avg_frame_rate: '25/1' }), audio]));
     expect(m).toMatchObject({ fps: 25, frameRate: '25/1' });
@@ -105,6 +123,12 @@ describe('parseProbe', () => {
   it('rejects output that is not ffprobe JSON', () => {
     expect(codeOf(() => parseProbe('nope'))).toBe('unsupported_format');
     expect(codeOf(() => parseProbe({ streams: 'x' }))).toBe('unsupported_format');
+  });
+});
+
+describe('audioStreamArgs', () => {
+  it('picks the first audio stream (the one parseProbe reads the channels and length of)', () => {
+    expect(audioStreamArgs()).toEqual(['-map', '0:a:0']);
   });
 });
 

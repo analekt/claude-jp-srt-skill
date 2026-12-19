@@ -58,10 +58,25 @@ export interface ReadWindow {
   readonly dur: number;
 }
 
-/** 読む区間：20%・50%・80% の位置から20秒ずつ（ファイルからはみ出さないよう前にずらす）。20秒以下なら全体を1回 */
+/**
+ * 読む区間：20%・50%・80% の位置から20秒ずつ（音声からはみ出さないよう前にずらす）。20秒以下なら全体を1回。
+ * 重なる区間（約67秒より短い音声）は1つにまとめる（同じ音を2回数えない）。durationSec は音声の長さ（media.ts の audioDurationOf）
+ */
 export function windowPlan(durationSec: number, s: InspectSettings = INSPECT_SETTINGS): readonly ReadWindow[] {
   if (durationSec <= s.windowSec) return [Object.freeze({ start: 0, dur: durationSec })];
-  return s.windowAt.map((p) => Object.freeze({ start: Math.min(p * durationSec, durationSec - s.windowSec), dur: s.windowSec }));
+  const spans = s.windowAt
+    .map((p) => Math.min(p * durationSec, durationSec - s.windowSec))
+    .map((start) => ({ start, end: start + s.windowSec }));
+  return mergeSpans(spans).map((w) => Object.freeze({ start: w.start, dur: w.end - w.start }));
+}
+
+/** 始まりの順に並んだ区間のうち、重なる（接する）ものをまとめる */
+function mergeSpans(spans: readonly { start: number; end: number }[]): readonly { start: number; end: number }[] {
+  return spans.reduce<{ start: number; end: number }[]>((acc, w) => {
+    const last = acc.at(-1);
+    if (last !== undefined && w.start <= last.end) return [...acc.slice(0, -1), { start: last.start, end: Math.max(last.end, w.end) }];
+    return [...acc, w];
+  }, []);
 }
 
 /** 相関と、左右の差・和の電力を出すための、標本の和 */

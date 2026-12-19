@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { probeMedia } from '../../src/media.js';
+import { audioDurationOf, probeMedia } from '../../src/media.js';
 import { inspectStereo, readFailureReason } from '../../src/stereo/inspect.js';
 import { windowPlan } from '../../src/stereo/inspectMetrics.js';
 import { FIXTURES, makeSpeechWithHum, makeTmpDir, removeDir } from '../helpers.js';
@@ -21,6 +21,7 @@ describe('inspectStereo (real ffmpeg on generated fixtures)', () => {
   let dir: string;
   let long: string;
   let six: string;
+  let shortAudio: string;
   /** 空いた右に入れる一定のハムの大きさ（dBFS）：話し声と20dB以上離れたものと、近いもの */
   const HUM_DB = [-40, -25] as const;
   const humFile = (db: number) => join(dir, `speech_hum_${-db}dB.wav`);
@@ -33,6 +34,12 @@ describe('inspectStereo (real ffmpeg on generated fixtures)', () => {
     await run(FFMPEG, [
       '-v', 'error', '-y', ...[1, 2, 3, 4, 5].flatMap(() => ['-i', src]),
       '-filter_complex', '[0:a][1:a][2:a][3:a][4:a]concat=n=5:v=0:a=1[o]', '-map', '[o]', '-c:a', 'libmp3lame', '-b:a', '128k', long,
+    ]);
+    // 30秒の動画に、それより短い（約13.8秒の）ステレオの音声を付けた mp4
+    shortAudio = join(dir, 'short_audio.mp4');
+    await run(FFMPEG, [
+      '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=64x36:r=10:d=30', '-i', src,
+      '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-b:a', '128k', shortAudio,
     ]);
     // 5.1チャンネル（6チャンネル）の音声
     six = join(dir, 'six_channels.wav');
@@ -57,12 +64,25 @@ describe('inspectStereo (real ffmpeg on generated fixtures)', () => {
     expect(r.metrics?.spacingDb).toBeGreaterThan(25);
   });
 
-  it('reads three windows of a long file and still finds two speakers', async () => {
+  it('reads the windows of a long file once each (overlapping windows merged) and still finds two speakers', async () => {
     const r = await inspectFile(long);
-    expect(r).toMatchObject({ verdict: 'two_speakers', windows: 3 });
-    // 20秒ずつ3回（10ms のフレームで6000）。読む長さ（-t）を落とすと、ファイルの終わりまで読んでしまう
-    expect(r.metrics?.frames).toBeGreaterThanOrEqual(5990);
-    expect(r.metrics?.frames).toBeLessThanOrEqual(6000);
+    // 約69秒：[13.8,33.8] と、重なる2つをまとめた [34.5,69] の2回。重なる部分を2回数えない
+    expect(r).toMatchObject({ verdict: 'two_speakers', windows: 2 });
+    // 20秒＋34.5秒（10ms のフレームで約5450）。読む長さ（-t）を落とすと、ファイルの終わりまで読んでしまう
+    expect(r.metrics?.frames).toBeGreaterThanOrEqual(5400);
+    expect(r.metrics?.frames).toBeLessThanOrEqual(5500);
+  });
+
+  it('places the windows by the audio length, not the video length, when the audio of an mp4 is shorter', async () => {
+    // 30秒の動画に、約13.8秒の2人の音声
+    const r = await inspectFile(shortAudio);
+    const media = await probeMedia(shortAudio, FFPROBE);
+    expect(media.durationSec).toBeGreaterThan(29);
+    expect(media.audioDurationSec).toBeLessThan(15);
+    // 音声の長さが20秒以下なので、音声の頭から全体を1回だけ読む（動画の長さで決めると、音声の終わりを越えた区間になる）
+    expect(r).toMatchObject({ verdict: 'two_speakers', windows: 1 });
+    expect(r.metrics?.frames).toBeGreaterThan(1350);
+    expect(r.metrics?.frames).toBeLessThan(1400);
   });
 
   it('calls a file with more than two channels not_stereo without reading the sound', async () => {
@@ -140,7 +160,7 @@ describe('inspectStereo (real ffmpeg on generated fixtures)', () => {
 
   it('stops the other reads as soon as one window fails', async () => {
     // 偽の ffmpeg：最初の区間だけすぐ失敗し、ほかの区間は自分の番号を書いて長く待つ
-    const first = windowPlan((await probeMedia(long, FFPROBE)).durationSec)[0]?.start.toFixed(3);
+    const first = windowPlan(audioDurationOf(await probeMedia(long, FFPROBE)))[0]?.start.toFixed(3);
     const pids = join(dir, 'pids');
     const fake = join(dir, 'fake-ffmpeg.sh');
     await writeFile(fake, [

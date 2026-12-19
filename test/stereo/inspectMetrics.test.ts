@@ -179,8 +179,32 @@ describe('windowPlan', () => {
     [663.2, 1658, 2652.8].forEach((want, i) => expect(starts[i]).toBeCloseTo(want, 6));
   });
 
-  it('keeps every window inside the file', () => {
-    expect(windowPlan(30)).toEqual([{ start: 6, dur: 20 }, { start: 10, dur: 20 }, { start: 10, dur: 20 }]);
+  it('keeps every window inside the file and merges overlapping windows, so no sound is counted twice', () => {
+    // 20%・50%・80% の区間 [6,26]・[10,30]・[10,30] は重なるので、1つの区間 [6,30] にする
+    expect(windowPlan(30)).toEqual([{ start: 6, dur: 24 }]);
+    // [13.8,33.8] と、重なる [34.5,54.5]・[49,69] をまとめた [34.5,69]
+    const plan = windowPlan(69);
+    expect(plan).toHaveLength(2);
+    expect(plan[0]?.start).toBeCloseTo(13.8, 9);
+    expect(plan[0]?.dur).toBeCloseTo(20, 9);
+    expect(plan[1]?.start).toBeCloseTo(34.5, 9);
+    expect(plan[1]?.dur).toBeCloseTo(34.5, 9);
+  });
+
+  it('never reads past the end, never overlaps, and covers every 20 s window (20-200 s)', () => {
+    for (let d = 20.5; d <= 200; d += 0.5) {
+      const plan = windowPlan(d);
+      plan.forEach((w, i) => {
+        expect(w.start).toBeGreaterThanOrEqual(0);
+        expect(w.start + w.dur).toBeLessThanOrEqual(d + 1e-9);
+        if (i > 0) expect(w.start).toBeGreaterThan((plan[i - 1]?.start ?? 0) + (plan[i - 1]?.dur ?? 0));
+      });
+      for (const p of INSPECT_SETTINGS.windowAt) {
+        const start = Math.min(p * d, d - INSPECT_SETTINGS.windowSec);
+        expect(plan.some((w) => w.start <= start + 1e-9 && start + INSPECT_SETTINGS.windowSec <= w.start + w.dur + 1e-9)).toBe(true);
+      }
+      expect(plan.reduce((acc, w) => acc + w.dur, 0)).toBeLessThanOrEqual(60 + 1e-9);
+    }
   });
 
   it('reads a short file whole, once', () => {

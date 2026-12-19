@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { basename } from 'node:path';
 import { promisify } from 'node:util';
-import { inputArgs, type MediaInfo } from '../media.js';
+import { audioDurationOf, audioStreamArgs, inputArgs, type MediaInfo } from '../media.js';
 import type { Side } from './split.js';
 import {
   classify, concatFrames, framesOf, INSPECT_SETTINGS, metrics, silentSides, windowPlan,
@@ -11,7 +11,7 @@ import {
 const run = promisify(execFile);
 /** 1つの区間を読む時間切れ（20秒の区間は、ふつう0.1秒ほどで読める） */
 const READ_TIMEOUT_MS = 20_000;
-/** 20秒の 16kHz ステレオ（16bit）は 1.28MB */
+/** 20秒の 16kHz ステレオ（16bit）は 1.28MB（まとめた区間は最長60秒で 3.84MB） */
 const MAX_WINDOW_BYTES = 8 * 1024 * 1024;
 
 export interface StereoInspection {
@@ -19,7 +19,7 @@ export interface StereoInspection {
   readonly verdict: StereoVerdict | 'not_stereo';
   /** 1本目の音声のチャンネル数（分からなければ null） */
   readonly channels: number | null;
-  /** 読んだ区間の数（ステレオでなければ読まないので 0） */
+  /** 読んだ区間の数（重なる区間はまとめて1つ。ステレオでなければ読まないので 0） */
   readonly windows: number;
   readonly metrics: StereoMetrics | null;
   /** 話し声の無い側（one_side_silent のとき。無音か、ほぼ一定の雑音だけの側） */
@@ -28,7 +28,7 @@ export interface StereoInspection {
 
 /**
  * 左右に1人ずつの2人の収録かを判定する（55分の収録で0.2秒ほど）。
- * 1本目の音声の20%・50%・80%の位置から20秒ずつを、16kHz のステレオで読んで調べる。
+ * 1本目の音声の20%・50%・80%の位置から20秒ずつ（位置は音声の長さで決める。重なる区間はまとめる）を、16kHz のステレオで読んで調べる。
  * 読めなければ例外（呼び出しの取り消しは AbortError のまま）
  */
 export async function inspectStereo(
@@ -37,7 +37,7 @@ export async function inspectStereo(
   if (media.channels !== 2) {
     return Object.freeze({ verdict: 'not_stereo', channels: media.channels, windows: 0, metrics: null, silentSides: [] });
   }
-  const plan = windowPlan(media.durationSec);
+  const plan = windowPlan(audioDurationOf(media));
   const pooled = concatFrames(await readWindows(file, plan, ffmpegPath, signal));
   if (pooled.L.length === 0) {
     throw new Error('左右の音量を読み取れませんでした（音が入っていません）');
@@ -68,7 +68,7 @@ async function readWindow(file: string, w: ReadWindow, ffmpegPath: string, signa
   const args = [
     '-v', 'error', '-nostdin',
     '-ss', w.start.toFixed(3), '-t', w.dur.toFixed(3), ...inputArgs(file),
-    '-map', '0:a:0', '-vn', '-ac', '2', '-ar', String(INSPECT_SETTINGS.sampleRate),
+    ...audioStreamArgs(), '-vn', '-ac', '2', '-ar', String(INSPECT_SETTINGS.sampleRate),
     '-f', 's16le', '-acodec', 'pcm_s16le', 'pipe:1',
   ];
   let stdout: Buffer;

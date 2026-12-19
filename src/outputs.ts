@@ -26,21 +26,62 @@ function numbered(p: OutputPaths, n: number): OutputPaths {
   return { ...p, srt: join(p.dir, `${name}.srt`), report: join(p.dir, `${name}_修正一覧.md`) };
 }
 
-const MAX_CANDIDATES = 99;
+/**
+ * 話者ごとの名前（「名前_L.srt」と「名前_L_修正一覧.md」。2つ目以降は「名前_2_L.srt」など）。
+ * 修正一覧の見出しの名前は、番号を付けずに「名前_L」にする
+ */
+export function speakerOutputPaths(base: OutputPaths, speaker: string, n = 1): OutputPaths {
+  const name = n === 1 ? `${base.stem}_${speaker}` : `${base.stem}_${n}_${speaker}`;
+  return {
+    dir: base.dir, stem: `${base.stem}_${speaker}`, srt: join(base.dir, `${name}.srt`), report: join(base.dir, `${name}_修正一覧.md`),
+  };
+}
+
+/** 名前の番号の上限（名前_2 から名前_99 まで探す） */
+export const MAX_CANDIDATES = 99;
+
+/**
+ * 番号 n の名前の組のうち、どのファイルも無いか、このサーバーが書いたまま変わっていない、いちばん小さい n の組を選ぶ。
+ * 1つでも人のファイルがあれば、組の全部を次の番号にする（人のファイルを消さず、組の番号をそろえる）
+ */
+async function chooseNumbered(
+  stem: string,
+  candidate: (n: number) => readonly OutputPaths[],
+  ledger: ReadonlyMap<string, string>,
+): Promise<readonly OutputPaths[]> {
+  for (let n = 1; n <= MAX_CANDIDATES; n++) {
+    const set = candidate(n);
+    if (await allFreeOrOurs(set.flatMap((p) => [p.srt, p.report]), ledger)) return set;
+  }
+  throw new Error(
+    `書き出せる名前が見つかりません（${stem}_2 から _${MAX_CANDIDATES} まで使われています）。`
+    + '要らなくなった字幕と修正一覧を片付けてから、もう一度 build_srt を呼んでください',
+  );
+}
+
+async function allFreeOrOurs(paths: readonly string[], ledger: ReadonlyMap<string, string>): Promise<boolean> {
+  for (const path of paths) {
+    if (!(await isFreeOrOurs(path, ledger))) return false;
+  }
+  return true;
+}
 
 /**
  * 書き出す名前を選ぶ。同じ名前のファイルが無いか、このサーバーが書いたまま変わっていないときだけ、その名前を使う。
  * そうでなければ「名前_2」「名前_3」…と、SRT と修正一覧の2つとも使える名前を探す（人のファイルを消さない）
  */
 export async function chooseOutputPaths(base: OutputPaths, ledger: ReadonlyMap<string, string>): Promise<OutputPaths> {
-  for (let n = 1; n <= MAX_CANDIDATES; n++) {
-    const candidate = n === 1 ? base : numbered(base, n);
-    if ((await isFreeOrOurs(candidate.srt, ledger)) && (await isFreeOrOurs(candidate.report, ledger))) return candidate;
-  }
-  throw new Error(
-    `書き出せる名前が見つかりません（${base.stem}_2 から _${MAX_CANDIDATES} まで使われています）。`
-    + '要らなくなった字幕と修正一覧を片付けてから、もう一度 build_srt を呼んでください',
-  );
+  const [chosen] = await chooseNumbered(base.stem, (n) => [n === 1 ? base : numbered(base, n)], ledger);
+  return chosen!;
+}
+
+/** 話者ごとの名前を、書く話者の全部のファイルが使える同じ番号で選ぶ（speakers と同じ順に返す） */
+export function chooseSpeakerPaths(
+  base: OutputPaths,
+  speakers: readonly string[],
+  ledger: ReadonlyMap<string, string>,
+): Promise<readonly OutputPaths[]> {
+  return chooseNumbered(base.stem, (n) => speakers.map((s) => speakerOutputPaths(base, s, n)), ledger);
 }
 
 /** これより大きいファイルは、記録にあっても自分のものとみなさない（字幕なら大きくても数MB。中身を全部読まないため） */
@@ -60,7 +101,7 @@ async function isFreeOrOurs(path: string, ledger: ReadonlyMap<string, string>): 
 }
 
 /** このサーバーが書いたまま変わっていないファイルか。リンク・フォルダー・大きすぎるファイルは違う */
-async function isOurs(path: string, ledger: ReadonlyMap<string, string>): Promise<boolean> {
+export async function isOurs(path: string, ledger: ReadonlyMap<string, string>): Promise<boolean> {
   const recorded = ledger.get(path);
   if (recorded === undefined) return false;
   const info = await lstat(path).catch(() => null);

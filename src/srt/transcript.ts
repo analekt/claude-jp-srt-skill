@@ -9,7 +9,7 @@ export type TimedChar = readonly [string, number, number];
 
 const S = `[${PY_SPACE_CLASS}]`;
 /** 単語の行。数字は ASCII だけを数字とみなす（fluidaudiocli は ASCII で出す） */
-const WORD = new RegExp(`^${S}*\\[${S}*([0-9.]+)${S}*-${S}*([0-9.]+)${S}*\\]${S}?([^]*)$`);
+export const WORD = new RegExp(`^${S}*\\[${S}*([0-9.]+)${S}*-${S}*([0-9.]+)${S}*\\]${S}?([^]*)$`);
 const SPACES = new RegExp(`${S}+`, 'g');
 const ALNUM = /^[A-Za-z0-9]$/;
 

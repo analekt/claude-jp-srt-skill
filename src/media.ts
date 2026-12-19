@@ -24,6 +24,11 @@ export const MediaInfoSchema = z.object({
    * 分からないとき（v0.1.0 が書いた記録など）は null
    */
   channels: z.number().int().positive().nullable().default(null),
+  /**
+   * 1本目の音声の長さ（秒）。動画より音声が短い mp4 では durationSec（ファイルの長さ）より短い。
+   * 左右の判定で読む区間に使う。分からないとき（ffprobe が出さない、前の版が書いた記録）は無い
+   */
+  audioDurationSec: z.number().positive().optional(),
 });
 export type MediaInfo = z.infer<typeof MediaInfoSchema>;
 
@@ -65,6 +70,22 @@ export function inputArgs(file: string): string[] {
     throw new SrtError('unsupported_format', `対応していない形式です（${extname(file) || '拡張子なし'}）`);
   }
   return ['-protocol_whitelist', 'file', '-f', demuxer, '-i', file];
+}
+
+/**
+ * 左右の判定（stereo/inspect.ts）と、左右に分ける変換（jobs/stereoPipeline.ts）が読む音声を選ぶ ffmpeg の引数。
+ * 1本目の音声（0:a:0）で、parseProbe がチャンネル数（channels）と音声の長さ（audioDurationSec）を見るものと同じ。
+ * 判定と変換が別々の音声を読まないよう、ここだけで決める。
+ * 分けない変換（jobs/pipeline.ts）は、今までどおり -map を付けずに ffmpeg に選ばせる
+ * （v0.1.0 からの結果を変えないため。音声が2本以上あって ffmpeg が2本目以降を選ぶファイルだけが、判定と違う音声になる）
+ */
+export function audioStreamArgs(): string[] {
+  return ['-map', '0:a:0'];
+}
+
+/** 左右の判定で読む区間を決める長さ：1本目の音声の長さ（分からなければファイルの長さ）。動画より短い音声の終わりを越えて読まない */
+export function audioDurationOf(media: MediaInfo): number {
+  return media.audioDurationSec ?? media.durationSec;
 }
 
 /** ffmpeg と ffprobe がそろっているか。無ければ入れ方を添えて止める（入れたあとは、起動し直さなくても見つかる） */
@@ -127,14 +148,15 @@ export function parseProbe(raw: unknown): MediaInfo {
   if (durationSec === null) {
     throw new SrtError('unsupported_format', '長さを読み取れないファイルです');
   }
-  // 左右の判定と、左右に分ける変換は、1本目の音声（ffmpeg の 0:a:0）を読むので、そのチャンネル数を見る。
-  // 分けない変換は -map を付けずに ffmpeg に選ばせる（既定の印のある音声、その中でチャンネルの多いもの）。
-  // そのため、音声が2本以上あって ffmpeg が2本目以降を選ぶファイルでは、判定と分けない変換が読む音声が違う（手順2でそろえる）
+  // 左右の判定と、左右に分ける変換は、1本目の音声（audioStreamArgs の 0:a:0）を読むので、そのチャンネル数と長さを見る。
+  // 分けない変換は -map を付けずに ffmpeg に選ばせる（既定の印のある音声、その中でチャンネルの多いもの。audioStreamArgs を参照）
   const channels = channelCount(audio[0]);
+  const audioDurationSec = toPositive(audio[0]?.duration);
+  const audioLength = audioDurationSec === null ? {} : { audioDurationSec };
 
   const video = streams.find((s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1);
   if (!video || !video.width || !video.height) {
-    return { kind: 'audio', durationSec, width: null, height: null, fps: null, frameRate: null, rotation: 0, channels };
+    return { kind: 'audio', durationSec, width: null, height: null, fps: null, frameRate: null, rotation: 0, channels, ...audioLength };
   }
   const rotation = rotationOf(video);
   const quarterTurn = Math.abs(rotation) % 180 === 90;
@@ -149,6 +171,7 @@ export function parseProbe(raw: unknown): MediaInfo {
     frameRate,
     rotation,
     channels,
+    ...audioLength,
   };
 }
 

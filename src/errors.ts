@@ -8,7 +8,9 @@
  * job_not_done は、文字起こしが終わっていないのに get_text・build_srt を呼んだとき。
  * not_stereo は、左右の話者ごとに分けるよう頼まれた（split: "left_right"）のに、音声が左右2チャンネルのステレオでないとき（モノラル、5.1チャンネルなど）。
  * not_two_speakers は、ステレオだが左右に1人ずつではないとき（左右がほぼ同じ音か、片側に話し声が無い）。
- * どちらもジョブを作る前に投げる。Claude は理由をユーザーに伝え、いつもどおり1つのSRTを作るか聞く
+ * not_stereo と not_two_speakers は、ふつうはジョブを作る前に投げる。not_two_speakers だけは、文字起こしのあとで
+ * get_text・build_srt が左右の音量の較正（2人の声の大きさの山）に失敗したときにも投げる。
+ * どちらのときも、Claude は理由をユーザーに伝え、いつもどおり1つのSRTを作るか聞く
  */
 export const ERROR_CODES = [
   'path_not_allowed',

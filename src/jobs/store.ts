@@ -1,11 +1,13 @@
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { SrtError } from '../errors.js';
 import { isJobId } from '../jobId.js';
 import { log } from '../log.js';
+import { readLevels } from '../stereo/levels.js';
 import type { Side } from '../stereo/split.js';
 import { JobRecordSchema, type JobRecord } from './record.js';
+import { readSpeakers, SPEAKERS_FILES } from './speakers.js';
 
 /** 話者ごとに分けるジョブの、片側（左か右）のファイル */
 export interface SidePaths {
@@ -30,17 +32,37 @@ export interface JobPaths {
   readonly outputs: string;
   /** 話者ごとに分けるジョブの、左と右のファイル */
   readonly sides: Readonly<Record<Side, SidePaths>>;
-  /** 話者ごとに分けるジョブで、左右の文字起こしがそろったしるし（最後に書く） */
+  /** 話者ごとに分けるジョブで、左右の文字起こしと音量がそろったしるし（最後に書く。speakers.ts） */
   readonly speakers: string;
+  /** 話者ごとに分けるジョブの、フレームごとの左右の音量（stereo/levels.ts の writeLevels の形） */
+  readonly levels: string;
 }
 
 /**
  * 文字起こしが済んだ結果のファイル（すべてそろっていれば、結果がある）。
- * 話者ごとに分けるジョブは、左右の文字起こしと、最後に書く speakers.json。
+ * 話者ごとに分けるジョブは、左右の文字起こし、左右の音量と、最後に書く speakers.json。
  * 左と右のあいだで止まったジョブは speakers.json が無いので、済んだものと取り違えない
  */
 export function resultFiles(rec: Pick<JobRecord, 'split'>, paths: JobPaths): readonly string[] {
-  return rec.split === 'left_right' ? [paths.speakers, paths.sides.L.raw, paths.sides.R.raw] : [paths.raw];
+  return rec.split === 'left_right' ? [paths.speakers, paths.sides.L.raw, paths.sides.R.raw, paths.levels] : [paths.raw];
+}
+
+const exists = (f: string) => access(f).then(() => true, () => false);
+
+/**
+ * 使い回せる結果がそろっているか（resultFiles がすべてあるか）。
+ * 話者ごとに分けるジョブは、speakers.json が今の形（version 2）であることと、levels.f64 を読めること
+ * （大きさがしるしのフレームの数に合い、数でない値（NaN・無限大）が無い。get_text と同じ readLevels で中身まで確かめる。
+ * 55分の収録で約5MB）も見る。手順1のジョブ（version 1。音量が無い）や音量の壊れたジョブは結果として数えないので、
+ * transcribe_start で文字起こしし直す（壊れた音量を使い回して、get_text と transcribe_start のあいだを行き来しない）
+ */
+export async function hasCompleteResult(rec: Pick<JobRecord, 'split'>, paths: JobPaths): Promise<boolean> {
+  const found = await Promise.all(resultFiles(rec, paths).map(exists));
+  if (!found.every(Boolean)) return false;
+  if (rec.split !== 'left_right') return true;
+  const mark = await readSpeakers(paths.speakers);
+  if (mark === null) return false;
+  return readLevels(paths.levels, mark.frames).then(() => true, () => false);
 }
 
 /** ジョブの記録を、ジョブごとのフォルダの job.json に置く */
@@ -65,6 +87,7 @@ export class JobStore {
         R: Object.freeze({ audio: join(dir, 'audio.R.wav'), raw: join(dir, 'cohere_raw.R.txt'), log: join(dir, 'cohere_log.R.txt') }),
       }),
       speakers: join(dir, 'speakers.json'),
+      levels: join(dir, SPEAKERS_FILES.levels),
     });
   }
 

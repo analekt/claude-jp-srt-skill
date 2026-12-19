@@ -8,10 +8,12 @@ import { promisify } from 'node:util';
 import type { Config } from '../../src/config.js';
 import type { JobRecord } from '../../src/jobs/record.js';
 import { JobRunner } from '../../src/jobs/runner.js';
-import { splitConvertArgs } from '../../src/jobs/stereoPipeline.js';
+import type { PhaseTimeouts } from '../../src/jobs/pipelineSteps.js';
+import { levelsArgs, splitConvertArgs } from '../../src/jobs/stereoPipeline.js';
 import { JobStore } from '../../src/jobs/store.js';
 import { newJob } from '../../src/jobs/transitions.js';
 import { inputArgs, probeMedia } from '../../src/media.js';
+import { levelsFromPowers, readLevels, stereoFramePowers } from '../../src/stereo/levels.js';
 import type { SplitMode } from '../../src/stereo/split.js';
 import { FAKE_CLI, FIXTURES, SAMPLE_RAW, SAMPLE_RAW_R, makeModelDir, makeTmpDir, removeDir, withEnv } from '../helpers.js';
 
@@ -43,9 +45,14 @@ afterEach(async () => {
 
 let counter = 0;
 async function addJob(fixture = 'stereo_two_speakers.mp3', split: SplitMode = 'left_right', s = store): Promise<JobRecord> {
-  counter += 1;
-  const src = join(root, `src-${counter}-${fixture}`);
+  const src = join(root, `src-${counter + 1}-${fixture}`);
   await copyFile(join(FIXTURES, fixture), src);
+  return addJobFor(src, split, s);
+}
+
+/** root に置いたファイルの、話者ごとに分けるジョブ */
+async function addJobFor(src: string, split: SplitMode = 'left_right', s = store): Promise<JobRecord> {
+  counter += 1;
   const info = await stat(src);
   const jobId = (0xa000 + counter).toString(16).padStart(16, '0');
   return s.write(newJob({
@@ -54,10 +61,33 @@ async function addJob(fixture = 'stereo_two_speakers.mp3', split: SplitMode = 'l
   }));
 }
 
+/** 16kHz ステレオの 32bit float の wav（標本は左右が交互） */
+function floatWav(samples: Float32Array): Buffer {
+  const rate = 16_000;
+  const data = Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength);
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0);
+  h.writeUInt32LE(36 + data.length, 4);
+  h.write('WAVE', 8);
+  h.write('fmt ', 12);
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(3, 20); // IEEE float
+  h.writeUInt16LE(2, 22);
+  h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE(rate * 2 * 4, 28);
+  h.writeUInt16LE(2 * 4, 32);
+  h.writeUInt16LE(32, 34);
+  h.write('data', 36);
+  h.writeUInt32LE(data.length, 40);
+  return Buffer.concat([h, data]);
+}
+
 const exists = (p: string) => access(p).then(() => true, () => false);
 /** ジョブのフォルダに残った、作りかけ（.part）と左右の wav */
 const leftovers = async (dir: string) => (await readdir(dir)).filter((n) => n.endsWith('.part') || n.endsWith('.wav'));
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** levels.f64 を、ファイルの大きさから出したフレームの数で読む（しるしの frames とくらべるのは別に確かめる） */
+const levelsIn = async (path: string) => readLevels(path, (await stat(path)).size / 16);
 
 async function waitUntilIdle(r: JobRunner, jobId: string): Promise<void> {
   for (let i = 0; i < 200 && r.jobsAhead(jobId) !== null; i += 1) await pause(25);
@@ -99,7 +129,15 @@ describe('JobRunner: 話者ごとに分けるジョブ（split: "left_right"）'
       const p = store.paths(job.jobId);
       expect(await readFile(p.sides.L.raw, 'utf8')).toBe(await readFile(SAMPLE_RAW, 'utf8'));
       expect(await readFile(p.sides.R.raw, 'utf8')).toBe(await readFile(SAMPLE_RAW_R, 'utf8'));
-      expect(JSON.parse(await readFile(p.speakers, 'utf8'))).toEqual({ version: 1, sides: { L: 'cohere_raw.L.txt', R: 'cohere_raw.R.txt' } });
+      expect(JSON.parse(await readFile(p.speakers, 'utf8'))).toEqual({
+        version: 2, sides: { L: 'cohere_raw.L.txt', R: 'cohere_raw.R.txt' }, levels: 'levels.f64', empty: { L: false, R: false },
+        frames: expect.any(Number),
+      });
+      // 左右の音量（10ms ごと）。素材は約13.8秒
+      const levels = await levelsIn(p.levels);
+      expect(levels.n).toBeGreaterThan(1300);
+      expect(levels.n).toBeLessThan(1400);
+      expect(JSON.parse(await readFile(p.speakers, 'utf8')).frames).toBe(levels.n);
       expect((await readFile(calls, 'utf8')).trim().split('\n')).toEqual([p.sides.L.audio, p.sides.R.audio]);
       // 左右とも、分けないジョブと同じ引数で文字起こしする
       expect((await readFile(argsLog, 'utf8')).trim().split('\n')).toEqual([cliLine(p.sides.L.audio), cliLine(p.sides.R.audio)]);
@@ -126,11 +164,127 @@ describe('JobRunner: 話者ごとに分けるジョブ（split: "left_right"）'
     expect(right.maxDb).toBeLessThan(-80);
   });
 
+  it('左右の音量は、文字起こしの前に、元のファイルから計算する', async () => {
+    // 右が無音の素材：右の音量は -100dB（デジタルの無音）のまま、左は話し声で大きくなる
+    const job = await addJob('stereo_right_silent.wav');
+    expect(await runToEnd(job)).toMatchObject({ state: 'done' });
+    const levels = await levelsIn(store.paths(job.jobId).levels);
+    expect(Math.max(...levels.R)).toBeLessThan(-80);
+    expect(Math.max(...levels.L)).toBeGreaterThan(-40);
+  });
+
   it.each([
-    ['結果が空', { FAKE_CLI_EMPTY_SIDE: 'R' }, '右の人の声の文字起こしの結果が空'],
-    ['終了コード 3', { FAKE_CLI_FAIL_SIDE: 'R' }, '右の人の声の文字起こしが止まりました'],
-  ])('左右の標準エラーは別々のログに書き、右の失敗（%s）には右のログだけを添える', async (_, env, message) => {
-    await withEnv({ FAKE_CLI_STDERR_NOTE: '1', ...env }, async () => {
+    ['R', { L: false, R: true }, SAMPLE_RAW],
+    ['L', { L: true, R: false }, SAMPLE_RAW_R],
+  ] as const)('片側（%s）の文字起こしが空でも失敗にせず、空の結果を残して、空だった側をしるしに書く', async (side, empty, otherRaw) => {
+    const calls = join(root, 'calls.txt');
+    await withEnv({ FAKE_CLI_EMPTY_SIDE: side, FAKE_CLI_CALLS_FILE: calls }, async () => {
+      const job = await addJob();
+      expect(await runToEnd(job)).toMatchObject({ state: 'done', error: null });
+      const p = store.paths(job.jobId);
+      const other = side === 'L' ? 'R' : 'L';
+      expect(await readFile(p.sides[side].raw, 'utf8')).toBe('');
+      expect(await readFile(p.sides[other].raw, 'utf8')).toBe(await readFile(otherRaw, 'utf8'));
+      expect(JSON.parse(await readFile(p.speakers, 'utf8'))).toMatchObject({ version: 2, empty });
+      // 空の側のあとも、もう一方の側を文字起こしする
+      expect((await readFile(calls, 'utf8')).trim().split('\n')).toEqual([p.sides.L.audio, p.sides.R.audio]);
+      expect(await leftovers(p.dir)).toEqual([]);
+    });
+  });
+
+  /** 左右の wav には（中身はどうあれ）書いて正常に終わり、音量を測る呼び出し（pipe:1）では scriptForPipe を動かす ffmpeg */
+  async function ffmpegWith(name: string, scriptForPipe: readonly string[], timeouts?: PhaseTimeouts): Promise<JobRunner> {
+    const fakeFfmpeg = join(root, name);
+    await writeFile(fakeFfmpeg, [
+      '#!/bin/bash',
+      'for a in "$@"; do if [ "$a" = "pipe:1" ]; then',
+      ...scriptForPipe,
+      'fi; done',
+      'for a in "$@"; do case "$a" in *.part) echo "fake wav" > "$a" ;; esac; done',
+      'exit 0',
+      '',
+    ].join('\n'));
+    await chmod(fakeFfmpeg, 0o755);
+    return new JobRunner({ store, config: { ...config, ffmpegPath: fakeFfmpeg }, pid: process.pid, lockFile, lockRetryMs: 30, timeouts });
+  }
+
+  it.each([
+    ['ffmpeg が失敗した', ['echo "fake ffmpeg cannot measure" >&2', 'exit 1'], 'ffmpeg で左右の音量を読み取れませんでした（終了コード 1）'],
+    ['10ms 分の音も出さなかった', ['printf "abc"', 'exit 0'], '10ms のフレームが1つもありません'],
+  ])('左右の音量を測れなければ（%s）、文字起こしせずに失敗にする', async (_, script, message) => {
+    const calls = join(root, 'calls.txt');
+    const broken = await ffmpegWith('fake-ffmpeg-levels.sh', script);
+    try {
+      await withEnv({ FAKE_CLI_CALLS_FILE: calls }, async () => {
+        const job = await addJob();
+        const rec = await runToEnd(job, broken);
+        expect(rec).toMatchObject({ state: 'failed', childPid: null, error: { message: expect.stringContaining(message) } });
+        if (script.includes('exit 1')) expect(rec?.error?.stderrTail).toContain('fake ffmpeg cannot measure');
+        expect(await exists(calls)).toBe(false);
+        const p = store.paths(job.jobId);
+        expect(await exists(p.levels)).toBe(false);
+        expect(await exists(p.speakers)).toBe(false);
+        expect(await leftovers(p.dir)).toEqual([]);
+      });
+    } finally {
+      await broken.shutdown();
+    }
+  });
+
+  it.each([
+    ['NaN', Number.NaN],
+    ['無限大', Number.POSITIVE_INFINITY],
+  ])('元の音声に数でない標本（%s）があれば、文字起こしせずに失敗にし、音量もしるしも残さない', async (_, bad) => {
+    const calls = join(root, 'calls.txt');
+    await withEnv({ FAKE_CLI_CALLS_FILE: calls }, async () => {
+      // 16kHz ステレオの float の wav（1秒）。左の1つの標本だけが数でない
+      const samples = new Float32Array(16_000 * 2).map((_v, k) => 0.1 * Math.sin(k / 7));
+      samples[5000] = bad;
+      const src = join(root, 'float.wav');
+      await writeFile(src, floatWav(samples));
+      const job = await addJobFor(src);
+      const rec = await runToEnd(job);
+      expect(rec).toMatchObject({ state: 'failed', error: { message: expect.stringContaining('数でない値') } });
+      expect(rec?.error?.message).toContain('書き出し直して');
+      expect(await exists(calls)).toBe(false);
+      const p = store.paths(job.jobId);
+      expect(await exists(p.levels)).toBe(false);
+      expect(await exists(p.speakers)).toBe(false);
+      expect(await leftovers(p.dir)).toEqual([]);
+    });
+  });
+
+  it('左右の音量を測る ffmpeg も、時間を過ぎたら止めて失敗にする', async () => {
+    const slow = await ffmpegWith('fake-ffmpeg-slow.sh', ['sleep 30', 'exit 0'], { convertMs: 2_000, transcribeMs: 10_000 });
+    try {
+      const rec = await runToEnd(await addJob(), slow);
+      expect(rec).toMatchObject({ state: 'failed', error: { message: expect.stringContaining('ffmpeg で左右の音量を読み取れませんでした') } });
+      expect(rec?.error?.message).toContain('たっても終わらないので止めました');
+    } finally {
+      await slow.shutdown();
+    }
+  });
+
+  it('左右の音量は、元のファイルから 16kHz ステレオの float で測ったもの（ファイルに書いて測ったものとビットまで同じ）', async () => {
+    const job = await addJob();
+    expect(await runToEnd(job)).toMatchObject({ state: 'done' });
+    const p = store.paths(job.jobId);
+    const mark = JSON.parse(await readFile(p.speakers, 'utf8')) as { frames: number };
+    const got = await readLevels(p.levels, mark.frames);
+    const f32 = join(root, 'whole.f32');
+    await run(FFMPEG, ['-y', ...levelsArgs(job.sourcePath).slice(0, -1), f32]);
+    const bytes = await readFile(f32);
+    const samples = new Float32Array(new Uint8Array(bytes).buffer);
+    const powers = stereoFramePowers(samples);
+    const whole = levelsFromPowers(powers.L, powers.R);
+    expect(got.n).toBe(whole.n);
+    expect(Array.from(got.L)).toEqual(Array.from(whole.L));
+    expect(Array.from(got.R)).toEqual(Array.from(whole.R));
+  });
+
+  it('左右の標準エラーは別々のログに書き、右の失敗には右のログだけを添える', async () => {
+    const message = '右の人の声の文字起こしが止まりました';
+    await withEnv({ FAKE_CLI_STDERR_NOTE: '1', FAKE_CLI_FAIL_SIDE: 'R' }, async () => {
       const job = await addJob();
       const p = store.paths(job.jobId);
       // 前の試みのログが残っていても、試みのたびに空にして、今回の失敗の理由に混ぜない
@@ -237,10 +391,12 @@ describe('JobRunner: 話者ごとに分けるジョブ（split: "left_right"）'
     });
   });
 
-  it('片側の文字起こしが空なら、どちらの側かを伝えて失敗にする', async () => {
+  it('左右とも文字起こしが空なら、失敗にして、しるしは書かない', async () => {
     await withEnv({ FAKE_CLI_EMPTY: '1' }, async () => {
-      const rec = await runToEnd(await addJob());
-      expect(rec).toMatchObject({ state: 'failed', error: { message: expect.stringContaining('左の人の声の文字起こしの結果が空') } });
+      const job = await addJob();
+      const rec = await runToEnd(job);
+      expect(rec).toMatchObject({ state: 'failed', error: { message: expect.stringContaining('左右とも、文字起こしの結果が空') } });
+      expect(await exists(store.paths(job.jobId).speakers)).toBe(false);
     });
   });
 
@@ -250,12 +406,28 @@ describe('JobRunner: 話者ごとに分けるジョブ（split: "left_right"）'
     await writeFile(p.speakers, '{}');
     await writeFile(p.sides.L.raw, 'old');
     await writeFile(p.sides.R.raw, 'old');
+    await writeFile(p.levels, 'old levels');
     await withEnv({ FAKE_CLI_FAIL_SIDE: 'L' }, async () => {
       expect(await runToEnd(job)).toMatchObject({ state: 'failed' });
     });
     expect(await exists(p.speakers)).toBe(false);
     expect(await exists(p.sides.L.raw)).toBe(false);
     expect(await exists(p.sides.R.raw)).toBe(false);
+    // 音量は、この試みで計算し直したもの（前の試みのものではない）
+    expect((await levelsIn(p.levels)).n).toBeGreaterThan(1000);
+  });
+
+  it('前の試みの音量は、wav に分ける前に消す（分けられなければ残らない）', async () => {
+    const job = await addJob();
+    const p = store.paths(job.jobId);
+    await writeFile(p.levels, 'old levels');
+    const broken = new JobRunner({ store, config: { ...config, ffmpegPath: '/nonexistent/ffmpeg' }, pid: process.pid, lockFile, lockRetryMs: 30 });
+    try {
+      expect(await runToEnd(job, broken)).toMatchObject({ state: 'failed' });
+      expect(await exists(p.levels)).toBe(false);
+    } finally {
+      await broken.shutdown();
+    }
   });
 
   it('結果がそろっていれば、最後の記録が書けなくても完了として記録する', async () => {
@@ -351,7 +523,16 @@ describe('JobRunner: 話者ごとに分けるジョブ（split: "left_right"）'
       expect((await readFile(calls, 'utf8')).trim().split('\n')).toEqual([p.audio]);
       expect(await exists(p.raw)).toBe(true);
       expect(await exists(p.speakers)).toBe(false);
+      expect(await exists(p.levels)).toBe(false);
     });
+  });
+});
+
+describe('levelsArgs', () => {
+  it('1本目の音声（判定と同じもの）を、16kHz ステレオの f32le にして標準出力に流す（手順0bの音量と同じ作り方）', () => {
+    expect(levelsArgs('/in/a.mp3')).toEqual([
+      '-nostdin', '-v', 'error', ...inputArgs('/in/a.mp3'), '-map', '0:a:0', '-vn', '-ac', '2', '-ar', '16000', '-f', 'f32le', 'pipe:1',
+    ]);
   });
 });
 

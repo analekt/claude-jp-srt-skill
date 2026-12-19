@@ -113,3 +113,19 @@ export function formatClock(t: number): string {
 export function textLines(segments: readonly Segment[]): string {
   return segments.map((s) => `${s.id}\t${formatClock(s.s)}\t${formatClock(s.e)}\t${s.text}\n`).join('');
 }
+
+/** 話者ごとに分けたジョブの1文（話者と注を添えたもの） */
+export interface SpeakerLine {
+  readonly segment: Segment;
+  /** 話者（L＝左、R＝右） */
+  readonly speaker: string;
+  /** 注（「かぶり?」「あいづち?」など） */
+  readonly notes: readonly string[];
+}
+
+/** 話者ごとに分けたジョブの文を「番号<TAB>話者<TAB>開始<TAB>終了<TAB>本文<TAB>注」の行にする。注は「、」でつなぐ */
+export function speakerTextLines(lines: readonly SpeakerLine[]): string {
+  return lines
+    .map(({ segment: s, speaker, notes }) => `${s.id}\t${speaker}\t${formatClock(s.s)}\t${formatClock(s.e)}\t${s.text}\t${notes.join('、')}\n`)
+    .join('');
+}

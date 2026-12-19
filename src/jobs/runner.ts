@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { access, mkdir } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { locateBinary, type Config } from '../config.js';
 import { describeError } from '../errors.js';
@@ -12,7 +12,7 @@ import { runPipeline } from './pipeline.js';
 import type { PhaseTimeouts, PipelineOutcome } from './pipelineSteps.js';
 import { isTerminal, type JobRecord } from './record.js';
 import { runStereoPipeline } from './stereoPipeline.js';
-import { resultFiles, type JobStore } from './store.js';
+import { hasCompleteResult, type JobStore } from './store.js';
 import { adopt, enterPhase, fail, finish, withChild } from './transitions.js';
 
 export interface RunnerDeps {
@@ -200,7 +200,7 @@ export class JobRunner {
 
   /**
    * 思わぬ例外で止まったジョブを、失敗として記録する。ただし結果（cohere_raw.txt。話者ごとに分けるジョブは
-   * 左右の文字起こしと speakers.json）がすべて置いてあれば、文字起こしは済んでいて最後の記録だけが書けなかったので、
+   * 左右の文字起こし・左右の音量と、今の形の speakers.json）がすべて置いてあれば、文字起こしは済んでいて最後の記録だけが書けなかったので、
    * 完了として記録する（同じ中身なので結果は正しい）
    */
   private async failUnexpected(jobId: string, e: unknown): Promise<void> {
@@ -216,13 +216,10 @@ export class JobRunner {
     }
   }
 
-  /** 分けない・左右に分ける、それぞれの形で、結果のファイルがすべてそろっているか */
+  /** 分けない・左右に分ける、それぞれの形で、結果のファイルがすべてそろっているか（service の使い回しと同じ確かめ） */
   private async resultsInPlace(jobId: string): Promise<Readonly<Record<SplitMode, boolean>>> {
     const paths = this.deps.store.paths(jobId);
-    const allThere = async (split: SplitMode) => {
-      const found = await Promise.all(resultFiles({ split }, paths).map((f) => access(f).then(() => true, () => false)));
-      return found.every(Boolean);
-    };
+    const allThere = (split: SplitMode) => hasCompleteResult({ split }, paths);
     const [none, leftRight] = await Promise.all([allThere('none'), allThere('left_right')]);
     return { none, left_right: leftRight };
   }

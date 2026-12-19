@@ -9,6 +9,7 @@ import { JobStore } from '../src/jobs/store.js';
 import { readSrt } from '../src/srt/srtFile.js';
 import { SubtitleService } from '../src/subtitleService.js';
 import { makeRaw, makeTmpDir, removeDir, seedDoneJob } from './helpers.js';
+import { monoView } from './splitJob.js';
 
 const JOB = 'fedcba9876543210';
 /** 1行目は「晴れです」のあとに句点が無く、次の文につながっている */
@@ -37,7 +38,7 @@ afterEach(async () => {
 });
 
 const build = async (over: Partial<Parameters<SubtitleService['buildSrt']>[0]> = {}) => {
-  const res = await service.buildSrt({ jobId: JOB, lines: 2, charsPerLine: 20, corrections: [], review: [], ...over });
+  const res = monoView(await service.buildSrt({ jobId: JOB, lines: 2, charsPerLine: 20, corrections: [], review: [], ...over }));
   return { res, srt: await readFile(res.srt_path, 'utf8') };
 };
 

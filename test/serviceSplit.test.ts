@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, realpath, rm } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { Config } from '../src/config.js';
@@ -176,5 +176,52 @@ describe('transcribe_start: split: "left_right"（頼まれた）', () => {
     const again = await accepted(service.start(TWO(), 'left_right'));
     expect(again).toMatchObject({ job_id: first.job_id, reused: false });
     expect(await service.status(again.job_id, 10)).toMatchObject({ state: 'done', attempt: 2 });
+  });
+
+  it('手順1の版で済んだジョブ（speakers.json が version 1 で、音量が無い）は、使い回さずにやり直して音量を作る', async () => {
+    const first = await accepted(service.start(TWO(), 'left_right'));
+    await service.status(first.job_id, 10);
+    const p = store.paths(first.job_id);
+    await rm(p.levels);
+    await writeFile(p.speakers, `${JSON.stringify({ version: 1, sides: { L: 'cohere_raw.L.txt', R: 'cohere_raw.R.txt' } })}\n`);
+    const again = await accepted(service.start(TWO(), 'left_right'));
+    expect(again).toMatchObject({ job_id: first.job_id, reused: false });
+    expect(await service.status(again.job_id, 10)).toMatchObject({ state: 'done', attempt: 2 });
+    expect(JSON.parse(await readFile(p.speakers, 'utf8'))).toMatchObject({ version: 2 });
+    expect(await stat(p.levels).then((s) => s.size > 0)).toBe(true);
+  });
+
+  it('音量が途中で切れていたら（しるしのフレームの数に足りない）、使い回さずに文字起こしし直す', async () => {
+    const first = await accepted(service.start(TWO(), 'left_right'));
+    await service.status(first.job_id, 10);
+    const p = store.paths(first.job_id);
+    const whole = await readFile(p.levels);
+    await writeFile(p.levels, whole.subarray(0, whole.length - 16));
+    const again = await accepted(service.start(TWO(), 'left_right'));
+    expect(again).toMatchObject({ job_id: first.job_id, reused: false });
+    expect(await service.status(again.job_id, 10)).toMatchObject({ state: 'done', attempt: 2 });
+    expect((await stat(p.levels)).size).toBe(whole.length);
+  });
+
+  it('音量のファイルが大きさはそのままで壊れていたら（数でない値）、使い回さずに文字起こしし直す', async () => {
+    const first = await accepted(service.start(TWO(), 'left_right'));
+    await service.status(first.job_id, 10);
+    const p = store.paths(first.job_id);
+    const whole = await readFile(p.levels);
+    const broken = Buffer.from(whole);
+    broken.writeDoubleLE(Number.NaN, 8);
+    await writeFile(p.levels, broken);
+    const again = await accepted(service.start(TWO(), 'left_right'));
+    expect(again).toMatchObject({ job_id: first.job_id, reused: false });
+    expect(await service.status(again.job_id, 10)).toMatchObject({ state: 'done', attempt: 2 });
+    expect(await readFile(p.levels)).toEqual(whole);
+  });
+
+  it('音量が消えていたら、使い回さずにやり直す', async () => {
+    const first = await accepted(service.start(TWO(), 'left_right'));
+    await service.status(first.job_id, 10);
+    await rm(store.paths(first.job_id).levels);
+    const again = await accepted(service.start(TWO(), 'left_right'));
+    expect(again).toMatchObject({ job_id: first.job_id, reused: false });
   });
 });
