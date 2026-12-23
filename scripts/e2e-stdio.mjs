@@ -76,6 +76,10 @@ try {
   check('縦動画は vertical_video で止まる', vertical.res.isError === true && vertical.body.error === 'vertical_video');
 
   const started = await call('transcribe_start', { path: input });
+  // 左右に1人ずつ2人の収録を渡すと、始めずに分けるかを聞く返事になる。話者分けは scripts/e2e-split.mjs で試す
+  if (started.body.state === 'needs_split_choice') {
+    throw new Error('2人の収録（左右に1人ずつ）なので文字起こしが始まりませんでした。この試験には1人の音声を渡し、話者分けは npm run e2e:split で試してください');
+  }
   check('transcribe_start がすぐ返る', !started.res.isError && started.ms < 10_000, `${started.ms}ms ${JSON.stringify(started.body.media)}`);
   const jobId = started.body.job_id;
 
