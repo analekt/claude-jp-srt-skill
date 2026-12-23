@@ -1,6 +1,6 @@
 {
   "name": "claude-jp-srt-skill",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Claude用：Macの上で日本語SRT字幕を作るスキルとローカルMCPサーバー（文字起こしはCohere Transcribe 2のCore ML版）",
   "private": true,
   "type": "module",

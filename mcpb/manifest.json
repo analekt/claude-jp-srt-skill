@@ -3,7 +3,7 @@
   "manifest_version": "0.3",
   "name": "jp-srt",
   "display_name": "jp-srt（日本語SRT字幕）",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "音声・横動画から、Mac の上だけで日本語の SRT 字幕を作る（Cohere Transcribe 2）",
   "long_description": "Premiere Pro から書き出した音声（mp3・m4a・wav）や横動画（mp4）を、Mac の上で文字起こしし、文節で区切った日本語の SRT 字幕を書き出します。音声はインターネットに送りません。文字起こしには Cohere Transcribe 2（Apache-2.0）の Core ML 版と FluidAudio を使います（Anthropic と Cohere の公式のものではありません）。\n\n初回だけ、文字起こしのモデル（約4.3GB）を Hugging Face からダウンロードします。インターネットを使うのはこのときだけで、音声は送りません。空き容量が約5GB要ります。\n\n使う前に、ターミナルで `brew install ffmpeg` を実行して ffmpeg を入れてください。Apple Siliconの Mac（macOS 14 以降）で動きます。\n\nデスクトップ・書類・ダウンロード・外付けのドライブのファイルを初めて使うとき、macOS がアクセスを確かめます。「許可」を押してください。",
   "author": { "name": "analekt", "url": "https://github.com/analekt" },

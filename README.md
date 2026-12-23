@@ -86,12 +86,15 @@ Premiere Proなどから書き出した音声・動画から、Apple Silicon搭�
 
 0.1.0が最初の公開版です。2026-12-16に、別のMac（Apple Silicon）で、拡張を入れるところからPremiere Proで字幕を見るところまで確かめました。
 
+0.2.0で、左右に1人ずつ2人の声を振った収録を、話者ごとに2つのSRTに分けられるようにしました。2026-12-23に、55分の対談で、拡張から2つのSRTを作り、Premiere Proで2つのキャプショントラックとして同時に表示できるところまで確かめました。
+
 | 段階 | 中身 | 状態 |
 | --- | --- | --- |
 | 1 | `transcribe_start`・`transcribe_status`（文字起こしを裏で進め、50秒以内に返る） | できた |
 | 2 | 字幕の組み立てと点検（`src/srt/`） | できた |
 | 3 | `get_text`・`build_srt`のツールと、`/srt`スキル（`skills/srt/`） | できた |
 | 4 | デスクトップ拡張（.mcpb、配布名 jp-srt）、モデルの初回ダウンロード、チャット向けのスキル | できた。別のMacで確かめた |
+| 5 | 話者ごとに分ける（`split: "left_right"`、0.2.0） | できた |
 
 ### ソースから動かすのに必要なもの
 
@@ -169,7 +172,7 @@ ffmpegとffprobeが起動したときに見つからなければ、`transcribe_s
 | `transcribe_start` | `path`（mp3・m4a・wav・横動画のmp4の絶対パス）を受け付けて、すぐ返る。文字起こしは裏で進む。同じ中身のファイルの結果が残っていれば、それを使う。`split`（`left_right`か`none`）で話者ごとに分けるかを決める。省いて、左右に1人ずつの2人の収録と判定したときは、文字起こしを始めずに`state: "needs_split_choice"`で返す（ジョブは作らない） |
 | `transcribe_status` | `job_id`の状態を返す。終わるか、`wait_seconds`（既定45、最大50）がたつまで待つ。呼び出しは50秒以内に返る |
 | `get_text` | 番号付きの文（番号・開始・終了・本文）を`offset`（0から）から`limit`（既定150）文ずつ、テキストだけで返す。1行目の見出しに全体の文の数と`next_offset`を書く。1字ごとの時刻は返さない。話者ごとに分けたジョブでは、番号・話者（`L`・`R`）・開始・終了・本文・注（「かぶり?」「あいづち?」）の6列にする |
-| `build_srt` | `lines`（1か2）・`chars_per_line`・`corrections`・`review`・`punctuation`を受け取り、修正を当てて字幕を組み、SRTと修正一覧を元のファイルの隣に書く。`punctuation`は既定で`space`。SRTの「、」「。」を半角スペースにし、行頭・行末では消す。`keep`なら残す。話者ごとに分けたジョブでは、`drop`（消す文）・`speaker_overrides`（話者を付け替える文）・`backchannels`（`keep`か`drop`。「あいづち?」の文をまとめて消すか）も受け取り、話者ごとにSRTと修正一覧を書く |
+| `build_srt` | `lines`（1か2）・`chars_per_line`・`corrections`・`review`・`punctuation`を受け取り、修正を当てて字幕を組み、SRTと修正一覧を元のファイルの隣に書く。`punctuation`は既定で`space`。SRTの「、」「。」を半角スペースにし、行頭・行末では消す。`keep`なら残す。話者ごとに分けたジョブでは、`drop`（消す文）・`speaker_overrides`（話者を付け替える文）・`backchannels`（`keep`か`drop`。「あいづち?」の文をまとめて消すか。あいづちでない短い発言も消えるので、手順書では`keep`のまま`drop`で1つずつ消す）も受け取り、話者ごとにSRTと修正一覧を書く |
 
 エラーは`error`（種類）と`message`（説明）で返します。種類は`path_not_allowed`・`file_not_found`・`unsupported_format`・`vertical_video`（縦動画は未対応）・`model_not_ready`（文字起こしのプログラムがないか、指定したモデルのフォルダーがそろっていない）・`not_enough_space`（モデルを置く空き容量が足りない）・`ffmpeg_not_found`（ffmpegかffprobeが見つからない）・`permission_denied`（macOSが元のファイルを読むのか、元のフォルダーに書き込むのを止めた。システム設定の「プライバシーとセキュリティ」→「ファイルとフォルダ」で許可し、反映されなければアプリを開き直す。ファイルやフォルダーの権限が足りないときもこのエラーになる）・`unsupported_mac`（Apple SiliconでmacOS 14以降のMacではない。`transcribe_start`が最初に確かめるので、モデルをダウンロードする前に断る）・`job_not_found`・`job_not_done`（文字起こしが終わっていない）・`not_stereo`（`split: "left_right"`なのに、左右2チャンネルの音声ではない）・`not_two_speakers`（左右に1人ずつの収録ではない。`transcribe_start`は左右が同じ音か片側に話し声がないときに返し、`get_text`と`build_srt`は左右の音量の差から2人を見分けられなかったときに返す）です。ほかに、呼び出しが取り消されたときは`cancelled`、サーバーの中で予期しないエラーが起きたときは`internal_error`を返します。
 
